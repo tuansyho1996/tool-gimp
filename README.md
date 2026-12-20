@@ -1,0 +1,124 @@
+# T-shirt Mockup Engine
+
+This project creates editable GIMP 3 garment templates, applies print artwork
+inside a defined print area, and exports PNG mockups.
+
+## Requirements
+
+- Python 3.9 or newer
+- Pillow (install with `python3 -m pip install Pillow` for the CLI tools)
+- GIMP 3.x with the `python-fu-eval` batch interpreter
+- GIMP available as `gimp` on `PATH`, or Flatpak `org.gimp.GIMP`
+
+## Generate the starter mockup
+
+From the project directory:
+
+```bash
+python3 scripts/generate_mockup.py
+```
+
+The first run initializes the structure and creates:
+
+```text
+templates/white-shirt.xcf
+templates/black-shirt.xcf
+templates/hoodie.xcf
+artworks/design-001.png
+artworks/design-002.png
+masks/print-area.png
+output/mockup-001.png
+```
+
+The template XCF files keep the studio background and garment on separate
+layers. The print mask is a white-on-black PNG matching the placement used by
+the renderer. Add a transparent PNG or JPEG to `artworks/` and run the batch
+export command to create one preview for each design.
+
+## Render a specific design
+
+```bash
+python3 scripts/generate_mockup.py \
+  --template black-shirt \
+  --artwork artworks/design-001.png \
+  --output output/black-shirt-design-001.png
+```
+
+Artwork is scaled proportionally to fit the print area and clipped to its
+rounded-rectangle boundary. Use transparent artwork for clean print placement.
+
+## Change template color
+
+Create a new editable XCF template in a custom color:
+
+```bash
+python3 scripts/change_color.py --template white-shirt --color "#d5d0c4"
+```
+
+By default, this writes `templates/white-shirt-d5d0c4.xcf`. Use
+`--output templates/my-shirt.xcf` to choose another path.
+
+## Batch export
+
+Place designs in `artworks/`, then run:
+
+```bash
+python3 scripts/batch_export.py --template templates/white-shirt.xcf
+```
+
+This writes numbered previews such as `output/mockup-001.png` and
+`output/mockup-002.png` for every PNG and JPEG in the artwork directory.
+Change the input or output directories with
+`--artworks-dir` and `--output-dir`.
+
+To restore the starter assets and templates from their built-in designs:
+
+```bash
+python3 scripts/generate_mockup.py --force-setup
+```
+
+## Run the local web app
+
+The local MVP has a Next.js upload/preview page and a Python API worker that
+renders each job through GIMP. Start the worker and web app in separate
+terminals from the project directory.
+
+Terminal 1 — install and start the worker:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r worker/requirements.txt
+uvicorn worker.app:app --host 127.0.0.1 --port 8000
+```
+
+Terminal 2 — install and start Next.js:
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Open the local URL printed by Next.js (usually
+[http://localhost:3000](http://localhost:3000); it selects another port if that
+one is occupied). Upload a design image, choose a built-in garment, and
+generate a downloadable PNG. Transparent PNG artwork is recommended; the
+worker detects and converts other readable image formats to PNG.
+The web server forwards the request to the local GIMP worker; uploaded files
+are held in a temporary directory and removed after rendering.
+
+### Use your own shirt photo
+
+Choose **Your own photo**. To create a reusable template:
+
+- Give the template a name and upload a front-facing shirt photo.
+- Drag over the photo to mark the printable area. The app creates a matching
+  rounded-rectangle mask; no separate mask image is needed.
+- Select **Create & save template**. The shirt image, generated mask, print
+  placement, and template details are saved under `templates/custom/`.
+- Select the saved template whenever you generate another mockup.
+
+Artwork is fitted to the drawn area and clipped to its mask. The current
+workflow does not warp the design over folds or perspective. Run both services
+on your computer and keep the worker bound to `127.0.0.1`.

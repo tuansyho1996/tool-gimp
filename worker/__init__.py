@@ -1,0 +1,1 @@
+"""Local GIMP rendering worker."""
