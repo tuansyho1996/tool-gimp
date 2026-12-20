@@ -102,11 +102,11 @@ npm run dev
 
 Open the local URL printed by Next.js (usually
 [http://localhost:3000](http://localhost:3000); it selects another port if that
-one is occupied). Upload a design image, choose a built-in garment, and
-generate a downloadable PNG. Transparent PNG artwork is recommended; the
-worker detects and converts other readable image formats to PNG.
-The web server forwards the request to the local GIMP worker; uploaded files
-are held in a temporary directory and removed after rendering.
+one is occupied). Choose a garment and upload a design to automatically update
+the preview. Select **Save mockup** to save a numbered PNG in `output/` and
+download it from the page. Transparent PNG artwork is recommended; the worker
+detects and converts other readable image formats to PNG. Uploaded files are
+held in a temporary directory and removed after rendering.
 
 ### Use your own shirt photo
 

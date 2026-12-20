@@ -31,6 +31,42 @@ const garmentOptions: { value: Garment; title: string; detail: string }[] = [
   { value: "custom", title: "Your own photo", detail: "Draw a print area" },
 ];
 
+function makeMockupFormData(
+  artwork: File,
+  garment: Garment,
+  selectedCustomId: string | null,
+  savedTemplates: SavedTemplate[],
+  placement: Placement,
+  saveToOutput: boolean,
+): FormData | null {
+  const customTemplate = savedTemplates.find(
+    (savedTemplate) => savedTemplate.id === selectedCustomId,
+  );
+  if (garment === "custom" && !customTemplate) return null;
+
+  const formData = new FormData();
+  formData.set("artwork", artwork);
+  formData.set(
+    "template",
+    garment === "custom" ? `custom:${selectedCustomId}` : garment,
+  );
+  formData.set("save_to_output", String(saveToOutput));
+
+  const selectedPlacement =
+    garment === "custom" && customTemplate
+      ? Object.fromEntries(
+          Object.entries(customTemplate.placement).map(([key, value]) => [
+            key,
+            String(value),
+          ]),
+        )
+      : placement;
+  for (const [key, value] of Object.entries(selectedPlacement)) {
+    formData.set(key, value);
+  }
+  return formData;
+}
+
 export default function Home() {
   const [garment, setGarment] = useState<Garment>("white-shirt");
   const [artwork, setArtwork] = useState<File | null>(null);
@@ -55,9 +91,12 @@ export default function Home() {
   });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [savedMockupPath, setSavedMockupPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [workerReady, setWorkerReady] = useState<boolean | null>(null);
   const drawStart = useRef<Point | null>(null);
+  const previewRequestId = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -110,7 +149,75 @@ export default function Home() {
     [shirtPhotoUrl],
   );
 
+  useEffect(() => {
+    const requestId = ++previewRequestId.current;
+    const controller = new AbortController();
+    let active = true;
+    const formData =
+      artwork &&
+      makeMockupFormData(
+        artwork,
+        garment,
+        selectedCustomId,
+        savedTemplates,
+        placement,
+        false,
+      );
+
+    if (!formData) {
+      return () => {
+        active = false;
+        controller.abort();
+      };
+    }
+
+    const timeout = window.setTimeout(async () => {
+      setPreviewBusy(true);
+      setError(null);
+      try {
+        const response = await fetch("/api/mockup", {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const body = (await response.json()) as { error?: string };
+          throw new Error(body.error ?? "Could not update the mockup preview.");
+        }
+        const blob = await response.blob();
+        if (!blob.size || (blob.type && !blob.type.startsWith("image/"))) {
+          throw new Error("The worker returned an invalid mockup preview.");
+        }
+        const result = URL.createObjectURL(blob);
+        if (!active || requestId !== previewRequestId.current) {
+          URL.revokeObjectURL(result);
+          return;
+        }
+        setPreviewUrl(result);
+      } catch (requestError) {
+        if (!active || controller.signal.aborted) return;
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not update the mockup preview.",
+        );
+      } finally {
+        if (active && requestId === previewRequestId.current) {
+          setPreviewBusy(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [artwork, garment, selectedCustomId, savedTemplates, placement]);
+
   function updatePlacement(field: keyof Placement, value: string) {
+    setSavedMockupPath(null);
+    setPreviewBusy(false);
     setPlacement((current) => ({ ...current, [field]: value }));
   }
 
@@ -209,6 +316,8 @@ export default function Home() {
         ...current.filter((template) => template.id !== body.id),
       ]);
       setSelectedCustomId(body.id);
+      setSavedMockupPath(null);
+      setPreviewBusy(false);
       setPlacement({
         left: String(body.placement.left),
         top: String(body.placement.top),
@@ -227,7 +336,7 @@ export default function Home() {
     }
   }
 
-  async function createMockup(event: FormEvent<HTMLFormElement>) {
+  async function saveMockup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     if (!artwork) {
@@ -243,26 +352,17 @@ export default function Home() {
       return;
     }
 
-    const formData = new FormData();
-    formData.set("artwork", artwork);
-    formData.set(
-      "template",
-      garment === "custom" ? `custom:${selectedCustomId}` : garment,
+    const formData = makeMockupFormData(
+      artwork,
+      garment,
+      selectedCustomId,
+      savedTemplates,
+      placement,
+      true,
     );
-    const customTemplate = savedTemplates.find(
-      (savedTemplate) => savedTemplate.id === selectedCustomId,
-    );
-    const selectedPlacement =
-      garment === "custom" && customTemplate
-        ? Object.fromEntries(
-            Object.entries(customTemplate.placement).map(([key, value]) => [
-              key,
-              String(value),
-            ]),
-          )
-        : placement;
-    for (const [key, value] of Object.entries(selectedPlacement)) {
-      formData.set(key, value);
+    if (!formData) {
+      setError("Select a saved custom template before saving the mockup.");
+      return;
     }
 
     setBusy(true);
@@ -275,11 +375,12 @@ export default function Home() {
         const body = (await response.json()) as { error?: string };
         throw new Error(body.error ?? "Could not create the mockup.");
       }
-      const result = URL.createObjectURL(await response.blob());
-      setPreviewUrl((previous) => {
-        if (previous) URL.revokeObjectURL(previous);
-        return result;
-      });
+      const savedPath = response.headers.get("X-Mockup-File");
+      if (!savedPath) {
+        throw new Error("The worker did not confirm that the mockup was saved. Restart it and try again.");
+      }
+      setPreviewUrl(URL.createObjectURL(await response.blob()));
+      setSavedMockupPath(savedPath);
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -326,7 +427,7 @@ export default function Home() {
       </section>
 
       <section className="workspace">
-        <form className="setup-panel" onSubmit={createMockup}>
+        <form className="setup-panel" onSubmit={saveMockup}>
           <div className="panel-heading">
             <div>
               <span className="step-label">STEP 01</span>
@@ -348,7 +449,11 @@ export default function Home() {
                     name="garment"
                     value={option.value}
                     checked={garment === option.value}
-                    onChange={() => setGarment(option.value)}
+                    onChange={() => {
+                      setSavedMockupPath(null);
+                      setPreviewBusy(false);
+                      setGarment(option.value);
+                    }}
                   />
                   <span className={`garment-swatch swatch-${index}`} aria-hidden="true">
                     <span />
@@ -381,7 +486,11 @@ export default function Home() {
                 type="file"
                 accept="image/*"
                 required
-                onChange={(event) => setArtwork(event.target.files?.[0] ?? null)}
+                onChange={(event) => {
+                  setSavedMockupPath(null);
+                  setPreviewBusy(false);
+                  setArtwork(event.target.files?.[0] ?? null);
+                }}
               />
             </span>
           </label>
@@ -394,6 +503,8 @@ export default function Home() {
                   className="template-select"
                   value={selectedCustomId ?? ""}
                   onChange={(event) => {
+                    setSavedMockupPath(null);
+                    setPreviewBusy(false);
                     setSelectedCustomId(event.target.value || null);
                     setError(null);
                   }}
@@ -569,11 +680,11 @@ export default function Home() {
             {busy ? (
               <>
                 <span className="spinner" />
-                Rendering with GIMP…
+                Saving mockup…
               </>
             ) : (
               <>
-                Generate mockup
+                Save mockup
                 <span aria-hidden="true">↗</span>
               </>
             )}
@@ -620,14 +731,28 @@ export default function Home() {
           <div className="preview-footer">
             <div>
               <span className="preview-label">OUTPUT</span>
-              <strong>{previewUrl ? "Mockup ready" : "PNG · High resolution"}</strong>
+              <strong>
+                {savedMockupPath
+                  ? `Saved: ${savedMockupPath}`
+                  : previewBusy
+                    ? "Updating preview…"
+                    : previewUrl
+                      ? "Preview ready"
+                      : "Waiting for design"}
+              </strong>
             </div>
-            {previewUrl ? (
-              <a className="download-button" href={previewUrl} download="mockup.png">
-                Download PNG <span aria-hidden="true">↓</span>
+            {previewUrl && savedMockupPath ? (
+              <a
+                className="download-button"
+                href={previewUrl}
+                download={savedMockupPath.slice(savedMockupPath.lastIndexOf("/") + 1)}
+              >
+                Download saved PNG <span aria-hidden="true">↓</span>
               </a>
             ) : (
-              <span className="preview-waiting">Waiting for design</span>
+              <span className="preview-waiting">
+                {previewUrl ? "Preview updates automatically" : "Choose a design"}
+              </span>
             )}
           </div>
         </section>

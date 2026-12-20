@@ -51,6 +51,8 @@ export async function POST(request: Request) {
   const forwarded = new FormData();
   forwarded.set("artwork", artwork);
   forwarded.set("template", template);
+  const saveToOutput = form.get("save_to_output") === "true";
+  forwarded.set("save_to_output", String(saveToOutput));
   for (const field of ["left", "top", "width", "height"]) {
     const value = form.get(field);
     if (typeof value === "string") forwarded.set(field, value);
@@ -71,13 +73,22 @@ export async function POST(request: Request) {
         { status: response.status },
       );
     }
-    return new Response(await response.arrayBuffer(), {
-      headers: {
-        "Content-Type": "image/png",
-        "Content-Disposition": 'attachment; filename="mockup.png"',
-        "Cache-Control": "no-store",
-      },
+    const savedPath = response.headers.get("X-Mockup-File");
+    if (saveToOutput && !savedPath) {
+      return NextResponse.json(
+        { error: "The GIMP worker needs restarting before it can save mockups." },
+        { status: 502 },
+      );
+    }
+    const headers = new Headers({
+      "Content-Type": "image/png",
+      "Content-Disposition":
+        response.headers.get("Content-Disposition") ??
+        'inline; filename="mockup.png"',
+      "Cache-Control": "no-store",
     });
+    if (savedPath) headers.set("X-Mockup-File", savedPath);
+    return new Response(await response.arrayBuffer(), { headers });
   } catch (error) {
     console.error("Could not reach the local GIMP worker:", error);
     return NextResponse.json(

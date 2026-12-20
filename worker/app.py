@@ -120,6 +120,17 @@ def custom_template_paths(template_id: str) -> tuple[Path, Path, Path, dict]:
     return shirt_path, mask_path, directory, metadata
 
 
+def next_mockup_output() -> Path:
+    output_dir = PROJECT_ROOT / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    numbers = (
+        int(match.group(1))
+        for path in output_dir.glob("mockup-*.png")
+        if (match := re.fullmatch(r"mockup-(\d+)\.png", path.name))
+    )
+    return output_dir / f"mockup-{max(numbers, default=0) + 1:03d}.png"
+
+
 @app.get("/templates")
 async def list_custom_templates() -> dict[str, list[dict]]:
     if not CUSTOM_TEMPLATES_DIR.exists():
@@ -230,6 +241,7 @@ async def create_mockup(
     top: float | None = Form(None),
     width: float | None = Form(None),
     height: float | None = Form(None),
+    save_to_output: bool = Form(False),
 ) -> Response:
     if template in TEMPLATES:
         custom = False
@@ -282,7 +294,11 @@ async def create_mockup(
                     template_path = PROJECT_ROOT / "templates" / f"{template}.xcf"
                     if not template_path.is_file():
                         await asyncio.to_thread(initialize_assets, PROJECT_ROOT)
-                output_path = work_dir / "mockup.png"
+                output_path = (
+                    next_mockup_output()
+                    if save_to_output
+                    else work_dir / "mockup.png"
+                )
                 try:
                     await asyncio.to_thread(
                         render_mockup,
@@ -300,8 +316,13 @@ async def create_mockup(
                 image_bytes = output_path.read_bytes()
         finally:
             await artwork.close()
+    headers = {
+        "Content-Disposition": f'attachment; filename="{output_path.name}"',
+    }
+    if save_to_output:
+        headers["X-Mockup-File"] = output_path.relative_to(PROJECT_ROOT).as_posix()
     return Response(
         content=image_bytes,
         media_type="image/png",
-        headers={"Content-Disposition": 'attachment; filename="mockup.png"'},
+        headers=headers,
     )
