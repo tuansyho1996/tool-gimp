@@ -85,11 +85,20 @@ terminals from the project directory.
 
 Terminal 1 — install and start the worker:
 
+On Debian/Ubuntu, install Python's virtual-environment support first if
+`python3 -m venv` reports that `ensurepip` is unavailable:
+
+```bash
+sudo apt install python3-venv
+```
+
+If your system specifies a versioned package, install the package named in the
+error message (for example, `python3.14-venv`). Then run:
+
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r worker/requirements.txt
-uvicorn worker.app:app --host 127.0.0.1 --port 8000
+.venv/bin/python -m pip install -r worker/requirements.txt
+.venv/bin/uvicorn worker.app:app --host 127.0.0.1 --port 8000
 ```
 
 Terminal 2 — install and start Next.js:
