@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
+import StudioTabs from "@/components/StudioTabs";
 
 type Garment = "white-shirt" | "black-shirt" | "hoodie" | "custom";
 type BuiltInGarment = Exclude<Garment, "custom">;
@@ -428,6 +429,7 @@ export default function Home() {
             STITCH<span className="brand-muted"> / STUDIO</span>
           </span>
         </Link>
+        <StudioTabs active="mockup" />
         <div className={`worker-status ${workerReady ? "is-ready" : ""}`}>
           <span className="status-dot" />
           {workerReady === null

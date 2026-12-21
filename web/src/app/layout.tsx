@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Stitch Studio — Local Mockup Builder",
-  description: "Create garment mockups with your local GIMP installation.",
+  description: "Create local garment mockups and transparent artwork.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

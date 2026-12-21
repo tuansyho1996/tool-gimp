@@ -123,6 +123,11 @@ artwork is recommended; the worker detects and converts other readable image
 formats to PNG. Uploaded files are held in a temporary directory and removed
 after rendering.
 
+Use the **Remove background** tab to make a design image transparent in your
+browser and download it as a PNG. The tool works best with a plain background;
+adjust sensitivity to remove more or less of the edge-connected background.
+Images are processed locally and limited to 6 megapixels.
+
 ### Use your own shirt photo
 
 Choose **Your own photo**. To create a reusable template:
