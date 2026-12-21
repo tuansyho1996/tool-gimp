@@ -502,6 +502,65 @@ label {
   margin-top: 15px;
 }
 
+.fabric-fit-settings {
+  padding: 13px;
+  border: 1px solid #e8e4da;
+  border-radius: 6px;
+  background: #fbfaf6;
+}
+
+.fabric-fit-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+}
+
+.fabric-fit-toggle input {
+  margin: 2px 0 0;
+  accent-color: var(--green);
+}
+
+.fabric-fit-toggle > span {
+  display: grid;
+  gap: 4px;
+}
+
+.fabric-fit-toggle strong,
+.fabric-fit-strength > span {
+  color: #526057;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.fabric-fit-toggle small {
+  color: #858a80;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.fabric-fit-strength {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0 0 24px;
+}
+
+.fabric-fit-strength > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.fabric-fit-strength strong {
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+.fabric-fit-strength input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--green);
+}
+
 .template-select,
 .template-name-field input {
   width: 100%;

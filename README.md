@@ -144,5 +144,8 @@ Choose **Your own photo**. To create a reusable template:
 - Select the saved template whenever you generate another mockup.
 
 Artwork is fitted to the drawn area and clipped to its mask. The current
-workflow does not warp the design over folds or perspective. Run both services
-on your computer and keep the worker bound to `127.0.0.1`.
+custom-template workflow can warp and shade the design to follow folds detected
+from the shirt photo; adjust **Fold intensity** or turn **Follow shirt folds**
+off if needed. This is a 2D fabric-lighting approximation, not a full 3D
+perspective simulation. Run both services on your computer and keep the worker
+bound to `127.0.0.1`.

@@ -58,6 +58,30 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  const fabricFit = form.get("fabric_fit");
+  if (
+    fabricFit !== null &&
+    (typeof fabricFit !== "string" ||
+      (fabricFit !== "true" && fabricFit !== "false"))
+  ) {
+    return NextResponse.json(
+      { error: "Choose whether to fit artwork to shirt folds." },
+      { status: 400 },
+    );
+  }
+  const fabricStrength = form.get("fabric_strength");
+  if (
+    fabricStrength !== null &&
+    (typeof fabricStrength !== "string" ||
+      !Number.isFinite(Number(fabricStrength)) ||
+      Number(fabricStrength) < 0 ||
+      Number(fabricStrength) > 1.5)
+  ) {
+    return NextResponse.json(
+      { error: "Fabric-fit strength must be between 0 and 1.5." },
+      { status: 400 },
+    );
+  }
 
   const forwarded = new FormData();
   forwarded.set("artwork", artwork);
@@ -65,6 +89,8 @@ export async function POST(request: Request) {
   if (typeof color === "string") forwarded.set("color", color);
   const saveToOutput = form.get("save_to_output") === "true";
   forwarded.set("save_to_output", String(saveToOutput));
+  if (fabricFit !== null) forwarded.set("fabric_fit", fabricFit);
+  if (fabricStrength !== null) forwarded.set("fabric_strength", fabricStrength);
   for (const field of ["left", "top", "width", "height"]) {
     const value = form.get(field);
     if (typeof value === "string") forwarded.set(field, value);
@@ -94,6 +120,23 @@ export async function POST(request: Request) {
         { error: "The GIMP worker needs restarting before it can apply garment colors." },
         { status: 502 },
       );
+    }
+    if (template.startsWith("custom:")) {
+      const appliedFabricFit = response.headers.get("X-Fabric-Fit");
+      const appliedFabricStrength = Number(
+        response.headers.get("X-Fabric-Strength"),
+      );
+      if (
+        appliedFabricFit !== (fabricFit ?? "true") ||
+        !Number.isFinite(appliedFabricStrength) ||
+        Math.abs(appliedFabricStrength - Number(fabricStrength ?? "0.75")) > 0.001
+      ) {
+        await response.body?.cancel();
+        return NextResponse.json(
+          { error: "Restart the GIMP worker to apply shirt-fold fitting." },
+          { status: 502 },
+        );
+      }
     }
     const savedPath = response.headers.get("X-Mockup-File");
     if (saveToOutput && !savedPath) {

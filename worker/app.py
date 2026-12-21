@@ -7,6 +7,7 @@ import asyncio
 from collections import Counter
 from io import BytesIO
 import json
+import math
 import os
 import re
 import shutil
@@ -17,7 +18,15 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from PIL import Image, ImageChops, ImageDraw, ImageOps, UnidentifiedImageError
+from PIL import (
+    Image,
+    ImageChops,
+    ImageDraw,
+    ImageFilter,
+    ImageOps,
+    ImageStat,
+    UnidentifiedImageError,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
@@ -177,6 +186,156 @@ def recolor_custom_shirt(
     recolored = Image.composite(tinted, rgb, mask).convert("RGBA")
     recolored.putalpha(original.getchannel("A"))
     recolored.save(destination, format="PNG")
+
+
+def fit_artwork_to_folds(
+    shirt_path: Path,
+    artwork_path: Path,
+    destination: Path,
+    placement: tuple[float, float, float, float],
+    strength: float = 0.75,
+) -> None:
+    if not math.isfinite(strength) or not 0 <= strength <= 1.5:
+        raise ValueError("Fabric-fit strength must be between 0 and 1.5.")
+
+    with Image.open(artwork_path) as image:
+        artwork = image.convert("RGBA")
+    if strength == 0:
+        artwork.save(destination, format="PNG")
+        return
+
+    left, top, placement_width, placement_height = placement
+    with Image.open(shirt_path) as image:
+        shirt_width, shirt_height = image.size
+        garment_luminance = ImageOps.grayscale(image.convert("RGB")).filter(
+            ImageFilter.GaussianBlur(radius=max(1, min(shirt_width, shirt_height) * 0.003))
+        )
+    target_width = shirt_width * placement_width / 100
+    target_height = shirt_height * placement_height / 100
+    scale = min(target_width / artwork.width, target_height / artwork.height)
+    artwork_width = max(1, round(artwork.width * scale))
+    artwork_height = max(1, round(artwork.height * scale))
+    artwork = artwork.resize(
+        (artwork_width, artwork_height),
+        Image.Resampling.LANCZOS,
+    )
+
+    display_left = shirt_width * left / 100 + (target_width - artwork_width) / 2
+    display_top = shirt_height * top / 100 + (target_height - artwork_height) / 2
+    columns = max(2, min(24, artwork_width // 12))
+    rows = max(2, min(24, artwork_height // 12))
+    x_nodes = [round(index * artwork_width / columns) for index in range(columns + 1)]
+    y_nodes = [round(index * artwork_height / rows) for index in range(rows + 1)]
+    sample_radius = max(1, round(min(target_width, target_height) / 32))
+    max_displacement = max(
+        1,
+        min(artwork_width / columns, artwork_height / rows) * 0.35,
+    )
+
+    def shirt_luminance(x: float, y: float) -> int:
+        sample_x = min(shirt_width - 1, max(0, round(display_left + x)))
+        sample_y = min(shirt_height - 1, max(0, round(display_top + y)))
+        return garment_luminance.getpixel((sample_x, sample_y))
+
+    displacements: list[list[tuple[float, float]]] = []
+    for y in y_nodes:
+        row = []
+        for x in x_nodes:
+            gradient_x = (
+                shirt_luminance(x + sample_radius, y)
+                - shirt_luminance(x - sample_radius, y)
+            ) / (2 * sample_radius)
+            gradient_y = (
+                shirt_luminance(x, y + sample_radius)
+                - shirt_luminance(x, y - sample_radius)
+            ) / (2 * sample_radius)
+            edge_scale = min(
+                1,
+                x / max(1, artwork_width / columns),
+                (artwork_width - x) / max(1, artwork_width / columns),
+                y / max(1, artwork_height / rows),
+                (artwork_height - y) / max(1, artwork_height / rows),
+            )
+            row.append(
+                (
+                    max(
+                        -max_displacement,
+                        min(max_displacement, -gradient_x * strength * edge_scale),
+                    ),
+                    max(
+                        -max_displacement,
+                        min(max_displacement, -gradient_y * strength * edge_scale),
+                    ),
+                )
+            )
+        displacements.append(row)
+
+    mesh = []
+    for row in range(rows):
+        for column in range(columns):
+            x0, x1 = x_nodes[column], x_nodes[column + 1]
+            y0, y1 = y_nodes[row], y_nodes[row + 1]
+            top_left = displacements[row][column]
+            bottom_left = displacements[row + 1][column]
+            bottom_right = displacements[row + 1][column + 1]
+            top_right = displacements[row][column + 1]
+            mesh.append(
+                (
+                    (x0, y0, x1, y1),
+                    (
+                        x0 + top_left[0],
+                        y0 + top_left[1],
+                        x0 + bottom_left[0],
+                        y1 + bottom_left[1],
+                        x1 + bottom_right[0],
+                        y1 + bottom_right[1],
+                        x1 + top_right[0],
+                        y0 + top_right[1],
+                    ),
+                )
+            )
+
+    warped = artwork.transform(
+        artwork.size,
+        Image.Transform.MESH,
+        mesh,
+        resample=Image.Resampling.BICUBIC,
+    )
+    crop_box = (
+        max(0, math.floor(display_left)),
+        max(0, math.floor(display_top)),
+        min(shirt_width, math.ceil(display_left + artwork_width)),
+        min(shirt_height, math.ceil(display_top + artwork_height)),
+    )
+    lighting = garment_luminance.crop(crop_box).resize(
+        artwork.size,
+        Image.Resampling.LANCZOS,
+    )
+    average_luminance = max(1, ImageStat.Stat(lighting).mean[0])
+    lighting_lut = [
+        round(
+            255
+            * max(
+                0.55,
+                min(
+                    1,
+                    1
+                    + ((value - average_luminance) / average_luminance) * 0.35 * strength,
+                ),
+            )
+        )
+        for value in range(256)
+    ]
+    lighting = lighting.point(lighting_lut)
+    shaded = Image.merge(
+        "RGB",
+        tuple(
+            ImageChops.multiply(channel, lighting)
+            for channel in warped.convert("RGB").split()
+        ),
+    ).convert("RGBA")
+    shaded.putalpha(warped.getchannel("A"))
+    shaded.save(destination, format="PNG")
 
 
 @app.get("/health")
@@ -376,7 +535,14 @@ async def create_mockup(
     height: float | None = Form(None),
     save_to_output: bool = Form(False),
     color: str | None = Form(None),
+    fabric_fit: bool = Form(True),
+    fabric_strength: float = Form(0.75),
 ) -> Response:
+    if not math.isfinite(fabric_strength) or not 0 <= fabric_strength <= 1.5:
+        raise HTTPException(
+            status_code=400,
+            detail="Fabric-fit strength must be between 0 and 1.5.",
+        )
     if template in TEMPLATES:
         custom = False
         garment_kind, default_color = TEMPLATES[template]
@@ -482,6 +648,23 @@ async def create_mockup(
                         selected_color,
                     )
                     template_path = colored_shirt
+                if custom and fabric_fit:
+                    fitted_artwork = work_dir / "artwork-fold-fit.png"
+                    try:
+                        await asyncio.to_thread(
+                            fit_artwork_to_folds,
+                            shirt_path,
+                            artwork_path,
+                            fitted_artwork,
+                            placement,
+                            fabric_strength,
+                        )
+                    except (OSError, ValueError) as error:
+                        raise HTTPException(
+                            status_code=500,
+                            detail=f"Could not fit artwork to shirt folds: {error}",
+                        ) from error
+                    artwork_path = fitted_artwork
                 output_path = (
                     next_mockup_output()
                     if save_to_output
@@ -509,6 +692,9 @@ async def create_mockup(
     }
     if selected_color is not None:
         headers["X-Garment-Color"] = selected_color
+    if custom:
+        headers["X-Fabric-Fit"] = str(fabric_fit).lower()
+        headers["X-Fabric-Strength"] = str(fabric_strength)
     if save_to_output:
         headers["X-Mockup-File"] = output_path.relative_to(PROJECT_ROOT).as_posix()
     return Response(

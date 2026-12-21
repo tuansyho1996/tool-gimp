@@ -48,6 +48,8 @@ function makeMockupFormData(
   savedTemplates: SavedTemplate[],
   placement: Placement,
   garmentColor: string | null,
+  fabricFit: boolean,
+  fabricStrength: number,
   saveToOutput: boolean,
 ): FormData | null {
   const customTemplate = savedTemplates.find(
@@ -62,6 +64,10 @@ function makeMockupFormData(
     garment === "custom" ? `custom:${selectedCustomId}` : garment,
   );
   if (garmentColor) formData.set("color", garmentColor);
+  if (garment === "custom") {
+    formData.set("fabric_fit", String(fabricFit));
+    formData.set("fabric_strength", String(fabricStrength));
+  }
   formData.set("save_to_output", String(saveToOutput));
 
   const selectedPlacement =
@@ -84,6 +90,8 @@ export default function Home() {
   const [garmentColors, setGarmentColors] =
     useState<Record<BuiltInGarment, string>>(defaultGarmentColors);
   const [customGarmentColor, setCustomGarmentColor] = useState("#f1eee5");
+  const [fabricFit, setFabricFit] = useState(true);
+  const [fabricStrength, setFabricStrength] = useState(0.75);
   const [artwork, setArtwork] = useState<File | null>(null);
   const [shirtPhoto, setShirtPhoto] = useState<File | null>(null);
   const [shirtPhotoUrl, setShirtPhotoUrl] = useState<string | null>(null);
@@ -188,6 +196,8 @@ export default function Home() {
         savedTemplates,
         placement,
         selectedGarmentColor,
+        fabricFit,
+        fabricStrength,
         false,
       );
 
@@ -240,7 +250,16 @@ export default function Home() {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [artwork, garment, selectedCustomId, savedTemplates, placement, selectedGarmentColor]);
+  }, [
+    artwork,
+    garment,
+    selectedCustomId,
+    savedTemplates,
+    placement,
+    selectedGarmentColor,
+    fabricFit,
+    fabricStrength,
+  ]);
 
   function updatePlacement(field: keyof Placement, value: string) {
     setSavedMockupPath(null);
@@ -386,6 +405,8 @@ export default function Home() {
       savedTemplates,
       placement,
       selectedGarmentColor,
+      fabricFit,
+      fabricStrength,
       true,
     );
     if (!formData) {
@@ -708,6 +729,44 @@ export default function Home() {
                   {!savingTemplate && <span aria-hidden="true">＋</span>}
                 </button>
               </div>
+            </div>
+          )}
+
+          {garment === "custom" && selectedCustomTemplate && (
+            <div className="fabric-fit-settings">
+              <label className="fabric-fit-toggle">
+                <input
+                  type="checkbox"
+                  checked={fabricFit}
+                  onChange={(event) => {
+                    setSavedMockupPath(null);
+                    setFabricFit(event.target.checked);
+                  }}
+                />
+                <span>
+                  <strong>Follow shirt folds</strong>
+                  <small>Approximate fabric warping and shading from the shirt photo.</small>
+                </span>
+              </label>
+              {fabricFit && (
+                <label className="fabric-fit-strength">
+                  <span>
+                    Fold intensity
+                    <strong>{Math.round(fabricStrength * 100)}%</strong>
+                  </span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1.5"
+                    step="0.05"
+                    value={fabricStrength}
+                    onChange={(event) => {
+                      setSavedMockupPath(null);
+                      setFabricStrength(Number(event.target.value));
+                    }}
+                  />
+                </label>
+              )}
             </div>
           )}
 

@@ -6,13 +6,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 from starlette.datastructures import UploadFile
 
 from worker.app import (
     AutomaticMaskError,
     create_automatic_color_mask,
     create_mockup,
+    fit_artwork_to_folds,
     recolor_custom_shirt,
 )
 
@@ -75,6 +76,51 @@ class CustomRecolorTests(unittest.TestCase):
                 self.assertGreater(green[1], 40)
                 self.assertGreater(green[1], green[0])
 
+    def test_artwork_warp_follows_fabric_luminance_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            directory = Path(temporary_directory)
+            shirt_path = directory / "shirt.png"
+            artwork_path = directory / "artwork.png"
+            flat_path = directory / "flat-fit.png"
+            folded_path = directory / "folded-fit.png"
+
+            shirt = Image.new("RGB", (120, 120), (145, 145, 145))
+            draw = ImageDraw.Draw(shirt)
+            for x in range(20, 101, 12):
+                shade = 100 if (x // 12) % 2 else 205
+                draw.rectangle((x, 15, x + 5, 105), fill=(shade, shade, shade))
+            shirt.save(shirt_path)
+
+            artwork = Image.new("RGBA", (72, 72), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(artwork)
+            for x in range(0, 72, 8):
+                draw.rectangle((x, 0, x + 3, 71), fill=(220, 40, 50, 255))
+            artwork.save(artwork_path)
+
+            fit_artwork_to_folds(
+                shirt_path,
+                artwork_path,
+                flat_path,
+                (20, 20, 60, 60),
+                0,
+            )
+            fit_artwork_to_folds(
+                shirt_path,
+                artwork_path,
+                folded_path,
+                (20, 20, 60, 60),
+                1.2,
+            )
+
+            with (
+                Image.open(artwork_path) as original,
+                Image.open(flat_path) as flat,
+                Image.open(folded_path) as folded,
+            ):
+                self.assertIsNone(ImageChops.difference(original, flat).getbbox())
+                self.assertIsNotNone(ImageChops.difference(flat, folded).getbbox())
+                self.assertEqual(flat.getpixel((0, 30))[3], folded.getpixel((0, 30))[3])
+
     def test_custom_mockup_passes_recolored_template_to_renderer(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -130,6 +176,8 @@ class CustomRecolorTests(unittest.TestCase):
                         height=None,
                         save_to_output=False,
                         color="#ff0000",
+                        fabric_fit=True,
+                        fabric_strength=0.75,
                     )
                 )
 
@@ -137,6 +185,8 @@ class CustomRecolorTests(unittest.TestCase):
             self.assertGreater(rendered_pixels["shirt"][0], 200)
             self.assertEqual(rendered_pixels["shirt"][1:], (0, 0))
             self.assertEqual(rendered_pixels["background"], (24, 24, 24))
+            self.assertEqual(response.headers["X-Fabric-Fit"], "true")
+            self.assertEqual(response.headers["X-Fabric-Strength"], "0.75")
 
     def test_rejects_a_photo_without_background_contrast(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
