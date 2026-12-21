@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from io import BytesIO
 import json
 import os
@@ -16,24 +17,31 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageOps, UnidentifiedImageError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 from mockup_engine import (  # noqa: E402
     TEMPLATES,
+    create_template,
     image_dimensions,
     initialize_assets,
     render_mockup,
+    validate_color,
 )
 
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_PIXELS = 24_000_000
 RENDER_SLOT = asyncio.Semaphore(1)
 CUSTOM_TEMPLATES_DIR = PROJECT_ROOT / "templates" / "custom"
+COLOR_MASK_FILENAME = "shirt-color-mask.png"
 
 app = FastAPI(title="T-shirt Mockup Worker", docs_url=None, redoc_url=None)
+
+
+class AutomaticMaskError(ValueError):
+    """Raised when a shirt cannot be separated from its photo background."""
 
 
 async def save_upload(
@@ -81,6 +89,94 @@ async def save_upload(
             detail=f"Could not read {upload.filename or 'image'}: {error}",
         ) from error
     return destination
+
+
+def create_automatic_color_mask(image_path: Path) -> Image.Image:
+    with Image.open(image_path) as source:
+        source.load()
+        if "A" in source.getbands():
+            alpha = source.getchannel("A")
+            if alpha.getextrema()[0] < 255:
+                mask = alpha.copy()
+            else:
+                mask = None
+        else:
+            mask = None
+
+        if mask is None:
+            image = source.convert("RGB")
+            width, height = image.size
+            stride = max(1, min(width, height) // 128)
+            border_samples = []
+            for x in range(0, width, stride):
+                border_samples.extend((image.getpixel((x, 0)), image.getpixel((x, height - 1))))
+            for y in range(0, height, stride):
+                border_samples.extend((image.getpixel((0, y)), image.getpixel((width - 1, y))))
+            background_colors = [
+                (red + 8, green + 8, blue + 8)
+                for (red, green, blue), _ in Counter(
+                    tuple(min(255, channel // 16 * 16) for channel in sample)
+                    for sample in border_samples
+                ).most_common(8)
+            ]
+            if not background_colors:
+                raise AutomaticMaskError("Could not sample the shirt photo background.")
+
+            channels = image.split()
+            nearest_background = Image.new("L", image.size, 255)
+            for color in background_colors:
+                distance = Image.new("L", image.size, 0)
+                for channel, background_value in zip(channels, color):
+                    channel_distance = ImageChops.difference(
+                        channel,
+                        Image.new("L", image.size, background_value),
+                    )
+                    distance = ImageChops.lighter(distance, channel_distance)
+                nearest_background = ImageChops.darker(nearest_background, distance)
+            mask = nearest_background.point(
+                lambda distance: 0
+                if distance <= 18
+                else min(255, (distance - 18) * 255 // 18)
+            )
+
+    covered_pixels = sum(mask.histogram()[1:])
+    coverage = covered_pixels / (mask.width * mask.height)
+    if not 0.01 <= coverage <= 0.95:
+        raise AutomaticMaskError(
+            "Could not automatically identify the shirt. Use a front-facing photo "
+            "with a clear, contrasting background or a transparent PNG."
+        )
+    return mask
+
+
+def recolor_custom_shirt(
+    shirt_path: Path,
+    mask_path: Path,
+    destination: Path,
+    color: str,
+) -> None:
+    with Image.open(shirt_path) as image:
+        original = image.convert("RGBA")
+    with Image.open(mask_path) as image:
+        mask = image.convert("L")
+    if original.size != mask.size:
+        raise ValueError("The saved shirt color mask does not match the template image.")
+
+    rgb = original.convert("RGB")
+    luminance = ImageOps.grayscale(rgb)
+    normalized_luminance = ImageOps.autocontrast(luminance, cutoff=1, mask=mask)
+    shade = normalized_luminance.point(lambda value: 64 + value * 191 // 255)
+    color_channels = tuple(
+        ImageChops.multiply(
+            shade,
+            Image.new("L", rgb.size, int(color[index : index + 2], 16)),
+        )
+        for index in (1, 3, 5)
+    )
+    tinted = Image.merge("RGB", color_channels)
+    recolored = Image.composite(tinted, rgb, mask).convert("RGBA")
+    recolored.putalpha(original.getchannel("A"))
+    recolored.save(destination, format="PNG")
 
 
 @app.get("/health")
@@ -136,19 +232,40 @@ async def list_custom_templates() -> dict[str, list[dict]]:
     if not CUSTOM_TEMPLATES_DIR.exists():
         return {"templates": []}
     templates = []
-    for template_dir in sorted(CUSTOM_TEMPLATES_DIR.iterdir()):
-        if not template_dir.is_dir() or template_dir.name.startswith("."):
-            continue
-        metadata_path = template_dir / "template.json"
-        if not metadata_path.is_file():
-            continue
-        try:
-            templates.append(json.loads(metadata_path.read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError) as error:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Could not read saved template {template_dir.name}.",
-            ) from error
+    async with RENDER_SLOT:
+        for template_dir in sorted(CUSTOM_TEMPLATES_DIR.iterdir()):
+            if not template_dir.is_dir() or template_dir.name.startswith("."):
+                continue
+            metadata_path = template_dir / "template.json"
+            shirt_path = template_dir / "shirt.png"
+            color_mask_path = template_dir / COLOR_MASK_FILENAME
+            if not metadata_path.is_file():
+                continue
+            try:
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                if metadata.get("can_recolor") is not False and not color_mask_path.is_file():
+                    try:
+                        color_mask = await asyncio.to_thread(
+                            create_automatic_color_mask,
+                            shirt_path,
+                        )
+                    except AutomaticMaskError as error:
+                        metadata["can_recolor"] = False
+                        metadata["color_mask_error"] = str(error)
+                    else:
+                        color_mask.save(color_mask_path, format="PNG")
+                        metadata["can_recolor"] = True
+                        metadata.pop("color_mask_error", None)
+                    metadata_path.write_text(
+                        json.dumps(metadata, indent=2),
+                        encoding="utf-8",
+                    )
+                templates.append(metadata)
+            except (OSError, json.JSONDecodeError) as error:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Could not read saved template {template_dir.name}.",
+                ) from error
     return {"templates": templates}
 
 
@@ -200,14 +317,28 @@ async def create_custom_template(
                     fill=255,
                 )
 
+                try:
+                    color_mask = await asyncio.to_thread(
+                        create_automatic_color_mask,
+                        shirt_path,
+                    )
+                except AutomaticMaskError as error:
+                    color_mask = None
+                    color_mask_error = str(error)
+                else:
+                    color_mask_error = None
+
                 staging_dir.mkdir()
                 shutil.copyfile(shirt_path, staging_dir / "shirt.png")
                 mask.save(staging_dir / "print-mask.png", format="PNG")
+                if color_mask is not None:
+                    color_mask.save(staging_dir / COLOR_MASK_FILENAME, format="PNG")
                 metadata = {
                     "id": template_id,
                     "name": template_name,
                     "width": image_width,
                     "height": image_height,
+                    "can_recolor": color_mask is not None,
                     "placement": {
                         "left": left,
                         "top": top,
@@ -215,6 +346,8 @@ async def create_custom_template(
                         "height": height,
                     },
                 }
+                if color_mask_error:
+                    metadata["color_mask_error"] = color_mask_error
                 (staging_dir / "template.json").write_text(
                     json.dumps(metadata, indent=2),
                     encoding="utf-8",
@@ -242,15 +375,27 @@ async def create_mockup(
     width: float | None = Form(None),
     height: float | None = Form(None),
     save_to_output: bool = Form(False),
+    color: str | None = Form(None),
 ) -> Response:
     if template in TEMPLATES:
         custom = False
+        garment_kind, default_color = TEMPLATES[template]
         template_path = PROJECT_ROOT / "templates" / f"{template}.xcf"
         mask_path = None
         default_placement = (43.75, 36.67, 15, 20.83)
+        try:
+            selected_color = validate_color(color) if color is not None else None
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
     elif template.startswith("custom:"):
         custom = True
-        shirt_path, mask_path, _, metadata = custom_template_paths(template[7:])
+        garment_kind = None
+        default_color = None
+        try:
+            selected_color = validate_color(color) if color is not None else None
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        shirt_path, mask_path, custom_directory, metadata = custom_template_paths(template[7:])
         template_path = shirt_path
         saved = metadata["placement"]
         default_placement = (
@@ -294,6 +439,49 @@ async def create_mockup(
                     template_path = PROJECT_ROOT / "templates" / f"{template}.xcf"
                     if not template_path.is_file():
                         await asyncio.to_thread(initialize_assets, PROJECT_ROOT)
+                    if selected_color and selected_color != default_color:
+                        colored_template = work_dir / f"{template}-colored.xcf"
+                        await asyncio.to_thread(
+                            create_template,
+                            colored_template,
+                            garment_kind,
+                            selected_color,
+                        )
+                        template_path = colored_template
+                elif selected_color:
+                    color_mask_path = custom_directory / COLOR_MASK_FILENAME
+                    if metadata.get("can_recolor") is False:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=metadata.get(
+                                "color_mask_error",
+                                "This shirt photo cannot be automatically recolored.",
+                            ),
+                        )
+                    if not color_mask_path.is_file():
+                        try:
+                            color_mask = await asyncio.to_thread(
+                                create_automatic_color_mask,
+                                template_path,
+                            )
+                        except AutomaticMaskError as error:
+                            raise HTTPException(status_code=422, detail=str(error)) from error
+                        color_mask.save(color_mask_path, format="PNG")
+                        metadata["can_recolor"] = True
+                        metadata.pop("color_mask_error", None)
+                        (custom_directory / "template.json").write_text(
+                            json.dumps(metadata, indent=2),
+                            encoding="utf-8",
+                        )
+                    colored_shirt = work_dir / "custom-shirt-colored.png"
+                    await asyncio.to_thread(
+                        recolor_custom_shirt,
+                        template_path,
+                        color_mask_path,
+                        colored_shirt,
+                        selected_color,
+                    )
+                    template_path = colored_shirt
                 output_path = (
                     next_mockup_output()
                     if save_to_output
@@ -319,6 +507,8 @@ async def create_mockup(
     headers = {
         "Content-Disposition": f'attachment; filename="{output_path.name}"',
     }
+    if selected_color is not None:
+        headers["X-Garment-Color"] = selected_color
     if save_to_output:
         headers["X-Mockup-File"] = output_path.relative_to(PROJECT_ROOT).as_posix()
     return Response(

@@ -343,6 +343,51 @@ label {
   border: 4px solid var(--green);
 }
 
+.garment-color-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 9px 10px;
+  border: 1px solid #ece9e1;
+  border-radius: 5px;
+  background: #fbfaf6;
+}
+
+.garment-color-label {
+  color: #59645b;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.garment-color-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.garment-color-picker input {
+  width: 35px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid #dcded6;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.garment-color-picker strong {
+  color: #69756a;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.garment-color-picker small {
+  color: #92958b;
+  font-size: 8px;
+}
+
 .form-divider {
   height: 1px;
   margin: 21px 0;

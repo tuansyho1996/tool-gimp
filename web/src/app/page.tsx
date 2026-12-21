@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 
 type Garment = "white-shirt" | "black-shirt" | "hoodie" | "custom";
+type BuiltInGarment = Exclude<Garment, "custom">;
 type Placement = {
   left: string;
   top: string;
@@ -18,6 +19,8 @@ type SavedTemplate = {
   name: string;
   width: number;
   height: number;
+  can_recolor?: boolean;
+  color_mask_error?: string;
   placement: { left: number; top: number; width: number; height: number };
 };
 
@@ -28,8 +31,14 @@ const garmentOptions: { value: Garment; title: string; detail: string }[] = [
   { value: "white-shirt", title: "Natural tee", detail: "White cotton" },
   { value: "black-shirt", title: "Black tee", detail: "Classic fit" },
   { value: "hoodie", title: "Everyday hoodie", detail: "Pullover" },
-  { value: "custom", title: "Your own photo", detail: "Draw a print area" },
+  { value: "custom", title: "Your own photo", detail: "Automatic color detection" },
 ];
+
+const defaultGarmentColors: Record<BuiltInGarment, string> = {
+  "white-shirt": "#f1eee5",
+  "black-shirt": "#282a2b",
+  hoodie: "#b9b3a8",
+};
 
 function makeMockupFormData(
   artwork: File,
@@ -37,6 +46,7 @@ function makeMockupFormData(
   selectedCustomId: string | null,
   savedTemplates: SavedTemplate[],
   placement: Placement,
+  garmentColor: string | null,
   saveToOutput: boolean,
 ): FormData | null {
   const customTemplate = savedTemplates.find(
@@ -50,6 +60,7 @@ function makeMockupFormData(
     "template",
     garment === "custom" ? `custom:${selectedCustomId}` : garment,
   );
+  if (garmentColor) formData.set("color", garmentColor);
   formData.set("save_to_output", String(saveToOutput));
 
   const selectedPlacement =
@@ -69,6 +80,9 @@ function makeMockupFormData(
 
 export default function Home() {
   const [garment, setGarment] = useState<Garment>("white-shirt");
+  const [garmentColors, setGarmentColors] =
+    useState<Record<BuiltInGarment, string>>(defaultGarmentColors);
+  const [customGarmentColor, setCustomGarmentColor] = useState("#f1eee5");
   const [artwork, setArtwork] = useState<File | null>(null);
   const [shirtPhoto, setShirtPhoto] = useState<File | null>(null);
   const [shirtPhotoUrl, setShirtPhotoUrl] = useState<string | null>(null);
@@ -97,6 +111,17 @@ export default function Home() {
   const [workerReady, setWorkerReady] = useState<boolean | null>(null);
   const drawStart = useRef<Point | null>(null);
   const previewRequestId = useRef(0);
+  const selectedCustomTemplate = savedTemplates.find(
+    (savedTemplate) => savedTemplate.id === selectedCustomId,
+  );
+  const selectedGarmentColor =
+    garment === "custom"
+      ? selectedCustomTemplate?.can_recolor === false
+        ? null
+        : selectedCustomTemplate
+          ? customGarmentColor
+          : null
+      : garmentColors[garment];
 
   useEffect(() => {
     let active = true;
@@ -161,6 +186,7 @@ export default function Home() {
         selectedCustomId,
         savedTemplates,
         placement,
+        selectedGarmentColor,
         false,
       );
 
@@ -213,7 +239,7 @@ export default function Home() {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [artwork, garment, selectedCustomId, savedTemplates, placement]);
+  }, [artwork, garment, selectedCustomId, savedTemplates, placement, selectedGarmentColor]);
 
   function updatePlacement(field: keyof Placement, value: string) {
     setSavedMockupPath(null);
@@ -358,6 +384,7 @@ export default function Home() {
       selectedCustomId,
       savedTemplates,
       placement,
+      selectedGarmentColor,
       true,
     );
     if (!formData) {
@@ -468,6 +495,44 @@ export default function Home() {
             </div>
           </fieldset>
 
+          {(garment !== "custom" ||
+            (selectedCustomTemplate && selectedCustomTemplate.can_recolor !== false)) && (
+            <label className="garment-color-control">
+              <span className="garment-color-label">Garment color</span>
+              <span className="garment-color-picker">
+                <input
+                  type="color"
+                  aria-label="Garment color"
+                  value={
+                    selectedGarmentColor ??
+                    (garment === "custom"
+                      ? customGarmentColor
+                      : defaultGarmentColors["white-shirt"])
+                  }
+                  onChange={(event) => {
+                    setSavedMockupPath(null);
+                    setPreviewBusy(false);
+                    setError(null);
+                    if (garment === "custom") {
+                      setCustomGarmentColor(event.target.value);
+                    } else {
+                      setGarmentColors((current) => ({
+                        ...current,
+                        [garment]: event.target.value,
+                      }));
+                    }
+                  }}
+                />
+                <strong>{selectedGarmentColor?.toUpperCase()}</strong>
+                <small>
+                  {garment === "custom"
+                    ? "Automatically detected shirt area"
+                    : "Updates the live preview"}
+                </small>
+              </span>
+            </label>
+          )}
+
           <div className="form-divider" />
 
           <label className="upload-field">
@@ -521,6 +586,12 @@ export default function Home() {
                     ? `${savedTemplates.length} reusable template${savedTemplates.length === 1 ? "" : "s"}`
                     : "Create your first template below"}
                 </small>
+                {selectedCustomTemplate?.can_recolor === false && (
+                  <small className="saved-template-note">
+                    {selectedCustomTemplate.color_mask_error ??
+                      "Automatic color detection is unavailable for this photo."}
+                  </small>
+                )}
               </label>
 
               <div className="template-builder">
@@ -615,8 +686,9 @@ export default function Home() {
                   </div>
                 )}
                 <p className="mask-help">
-                  Drag a rectangle around the print zone. The app creates a
-                  matching mask and saves it with your template.
+                  Drag a rectangle around the print zone. The app automatically
+                  detects the shirt for recoloring when the photo has a clear,
+                  contrasting background.
                 </p>
                 <button
                   className="save-template-button"

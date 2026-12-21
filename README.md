@@ -111,11 +111,17 @@ npm run dev
 
 Open the local URL printed by Next.js (usually
 [http://localhost:3000](http://localhost:3000); it selects another port if that
-one is occupied). Choose a garment and upload a design to automatically update
-the preview. Select **Save mockup** to save a numbered PNG in `output/` and
-download it from the page. Transparent PNG artwork is recommended; the worker
-detects and converts other readable image formats to PNG. Uploaded files are
-held in a temporary directory and removed after rendering.
+one is occupied). Choose a built-in garment, pick its color, and upload a
+design to automatically update the preview. Select **Save mockup** to save a
+numbered PNG in `output/` and download it from the page. Built-in garments and
+custom shirt photos can be recolored from the color picker.
+For custom photos, the worker automatically detects the shirt from transparency
+or the image background and preserves its shading. Detection works best with a
+transparent PNG or a clear, contrasting background; photos where the shirt and
+background blend together cannot be recolored automatically. Transparent PNG
+artwork is recommended; the worker detects and converts other readable image
+formats to PNG. Uploaded files are held in a temporary directory and removed
+after rendering.
 
 ### Use your own shirt photo
 
@@ -124,8 +130,12 @@ Choose **Your own photo**. To create a reusable template:
 - Give the template a name and upload a front-facing shirt photo.
 - Drag over the photo to mark the printable area. The app creates a matching
   rounded-rectangle mask; no separate mask image is needed.
+- Shirt-area detection for recoloring is automatic and separate from the
+  printable-area rectangle. Use a transparent image or a background that
+  contrasts with the shirt for the most reliable color changes.
 - Select **Create & save template**. The shirt image, generated mask, print
-  placement, and template details are saved under `templates/custom/`.
+  placement, automatically detected color mask (when possible), and template
+  details are saved under `templates/custom/`.
 - Select the saved template whenever you generate another mockup.
 
 Artwork is fitted to the drawn area and clipped to its mask. The current

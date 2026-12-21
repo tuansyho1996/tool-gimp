@@ -47,10 +47,22 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json({ error: "Choose a valid garment template." }, { status: 400 });
   }
+  const color = form.get("color");
+  if (
+    color !== null &&
+    (typeof color !== "string" ||
+      !/^#[0-9a-fA-F]{6}$/.test(color))
+  ) {
+    return NextResponse.json(
+      { error: "Choose a valid garment color." },
+      { status: 400 },
+    );
+  }
 
   const forwarded = new FormData();
   forwarded.set("artwork", artwork);
   forwarded.set("template", template);
+  if (typeof color === "string") forwarded.set("color", color);
   const saveToOutput = form.get("save_to_output") === "true";
   forwarded.set("save_to_output", String(saveToOutput));
   for (const field of ["left", "top", "width", "height"]) {
@@ -71,6 +83,16 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: body?.detail ?? "The GIMP worker could not create the mockup." },
         { status: response.status },
+      );
+    }
+    if (
+      typeof color === "string" &&
+      response.headers.get("X-Garment-Color")?.toLowerCase() !== color.toLowerCase()
+    ) {
+      await response.body?.cancel();
+      return NextResponse.json(
+        { error: "The GIMP worker needs restarting before it can apply garment colors." },
+        { status: 502 },
       );
     }
     const savedPath = response.headers.get("X-Mockup-File");
