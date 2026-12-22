@@ -109,9 +109,8 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Next.js (usually
-[http://localhost:3000](http://localhost:3000); it selects another port if that
-one is occupied). Choose a built-in garment, pick its color, and upload a
+Open [http://localhost:3500](http://localhost:3500). Choose a built-in garment,
+pick its color, and upload a
 design to automatically update the preview. Select **Save mockup** to save a
 numbered PNG in `output/` and download it from the page. Built-in garments and
 custom shirt photos can be recolored from the color picker.
