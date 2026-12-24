@@ -25,6 +25,13 @@ type MaskDrag = {
 };
 type PrintPosition = "all" | "left" | "center" | "right";
 type PrintSize = "pocket" | "standard" | "oversized";
+type BatchResult = {
+  templateId: string;
+  templateName: string;
+  savedPath?: string;
+  error?: string;
+};
+type BatchProgress = { current: number; total: number; templateName: string };
 
 const printPositions: { value: PrintPosition; label: string }[] = [
   { value: "all", label: "All-over front" },
@@ -101,6 +108,7 @@ export default function Home() {
   });
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
   const [selectedCustomId, setSelectedCustomId] = useState<string | null>(null);
+  const [selectedCustomIds, setSelectedCustomIds] = useState<string[]>([]);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [printPosition, setPrintPosition] = useState<PrintPosition>("center");
   const [printSize, setPrintSize] = useState<PrintSize>("standard");
@@ -108,6 +116,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [savedMockupPath, setSavedMockupPath] = useState<string | null>(null);
+  const [batchResults, setBatchResults] = useState<BatchResult[]>([]);
+  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [workerReady, setWorkerReady] = useState<boolean | null>(null);
   const drawStart = useRef<MaskDrag | null>(null);
@@ -133,6 +143,11 @@ export default function Home() {
     hasPrintArea &&
     Math.abs(areaWidthPixels - areaHeightPixels) <=
       Math.max(areaWidthPixels, areaHeightPixels) * 0.01;
+  const batchSuccessCount = batchResults.filter((result) => Boolean(result.savedPath)).length;
+  const hasRecolorableSelection = savedTemplates.some(
+    (template) =>
+      selectedCustomIds.includes(template.id) && template.can_recolor !== false,
+  );
 
   useEffect(() => {
     let active = true;
@@ -189,6 +204,12 @@ export default function Home() {
     const requestId = ++previewRequestId.current;
     const controller = new AbortController();
     let active = true;
+    if (busy || batchResults.length > 0) {
+      return () => {
+        active = false;
+        controller.abort();
+      };
+    }
     const formData =
       artwork &&
       makeMockupFormData(
@@ -257,7 +278,44 @@ export default function Home() {
     selectedGarmentColor,
     fabricFit,
     fabricStrength,
+    busy,
+    batchResults.length,
   ]);
+
+  function toggleTemplateSelection(templateId: string, checked: boolean) {
+    const nextSelection = checked
+      ? [...new Set([...selectedCustomIds, templateId])]
+      : selectedCustomIds.filter((id) => id !== templateId);
+    setSelectedCustomIds(nextSelection);
+    if (checked) {
+      setSelectedCustomId(templateId);
+    } else if (selectedCustomId === templateId) {
+      const nextActiveTemplate = nextSelection[0] ?? null;
+      setSelectedCustomId(nextActiveTemplate);
+      if (!nextActiveTemplate) setPreviewUrl(null);
+    }
+    setSavedMockupPath(null);
+    setBatchResults([]);
+    setError(null);
+  }
+
+  function selectAllTemplates() {
+    const templateIds = savedTemplates.map((template) => template.id);
+    setSelectedCustomIds(templateIds);
+    setSelectedCustomId(templateIds[0] ?? null);
+    setSavedMockupPath(null);
+    setBatchResults([]);
+    setError(null);
+  }
+
+  function clearTemplateSelection() {
+    setSelectedCustomIds([]);
+    setSelectedCustomId(null);
+    setSavedMockupPath(null);
+    setPreviewUrl(null);
+    setBatchResults([]);
+    setError(null);
+  }
 
   function choosePrintPosition(position: PrintPosition) {
     setPrintPosition(position);
@@ -456,7 +514,12 @@ export default function Home() {
         ...current.filter((template) => template.id !== body.id),
       ]);
       setSelectedCustomId(body.id);
+      setSelectedCustomIds((current) => [
+        body.id,
+        ...current.filter((templateId) => templateId !== body.id),
+      ]);
       setSavedMockupPath(null);
+      setBatchResults([]);
       setPreviewBusy(false);
       setError(null);
     } catch (requestError) {
@@ -477,52 +540,98 @@ export default function Home() {
       setError("Choose a PNG or JPEG design first.");
       return;
     }
-    if (
-      !selectedCustomId ||
-      !savedTemplates.some((savedTemplate) => savedTemplate.id === selectedCustomId)
-    ) {
-      setError("Save a custom shirt template and draw its print area first.");
-      return;
-    }
-
-    const formData = makeMockupFormData(
-      artwork,
-      selectedCustomId,
-      savedTemplates,
-      selectedGarmentColor,
-      fabricFit,
-      fabricStrength,
-      true,
-    );
-    if (!formData) {
-      setError("Select a saved custom template before saving the mockup.");
+    const templatesToRender = selectedCustomIds
+      .map((id) => savedTemplates.find((template) => template.id === id))
+      .filter((template): template is SavedTemplate => Boolean(template));
+    if (templatesToRender.length === 0) {
+      setError("Select one or more saved custom templates first.");
       return;
     }
 
     setBusy(true);
+    setBatchResults([]);
+    setBatchProgress({
+      current: 1,
+      total: templatesToRender.length,
+      templateName: templatesToRender[0].name,
+    });
+    setPreviewUrl(null);
+    setSavedMockupPath(null);
+    const results: BatchResult[] = [];
+    let hasPreview = false;
     try {
-      const response = await fetch("/api/mockup", {
-        method: "POST",
-        body: formData,
-      });
-      if (!response.ok) {
-        const body = (await response.json()) as { error?: string };
-        throw new Error(body.error ?? "Could not create the mockup.");
+      for (const [index, template] of templatesToRender.entries()) {
+        setBatchProgress({
+          current: index + 1,
+          total: templatesToRender.length,
+          templateName: template.name,
+        });
+        const formData = makeMockupFormData(
+          artwork,
+          template.id,
+          savedTemplates,
+          template.can_recolor === false ? null : customGarmentColor,
+          fabricFit,
+          fabricStrength,
+          true,
+        );
+        if (!formData) {
+          results.push({
+            templateId: template.id,
+            templateName: template.name,
+            error: "This saved template is no longer available.",
+          });
+          setBatchResults([...results]);
+          continue;
+        }
+
+        try {
+          const response = await fetch("/api/mockup", {
+            method: "POST",
+            body: formData,
+          });
+          if (!response.ok) {
+            const body = (await response.json().catch(() => null)) as
+              | { error?: string }
+              | null;
+            throw new Error(body?.error ?? `Could not create ${template.name}.`);
+          }
+          const savedPath = response.headers.get("X-Mockup-File");
+          if (!savedPath) {
+            throw new Error("The worker did not confirm that the mockup was saved.");
+          }
+          const blob = await response.blob();
+          if (!blob.size || (blob.type && !blob.type.startsWith("image/"))) {
+            throw new Error("The worker returned an invalid mockup image.");
+          }
+          results.push({
+            templateId: template.id,
+            templateName: template.name,
+            savedPath,
+          });
+          if (!hasPreview) {
+            setPreviewUrl(URL.createObjectURL(blob));
+            setSavedMockupPath(savedPath);
+            hasPreview = true;
+          }
+        } catch (requestError) {
+          results.push({
+            templateId: template.id,
+            templateName: template.name,
+            error:
+              requestError instanceof Error
+                ? requestError.message
+                : `Could not create ${template.name}.`,
+          });
+        }
+        setBatchResults([...results]);
       }
-      const savedPath = response.headers.get("X-Mockup-File");
-      if (!savedPath) {
-        throw new Error("The worker did not confirm that the mockup was saved. Restart it and try again.");
+      if (results.every((result) => result.error)) {
+        setError("No mockups were generated. Review the template errors below and try again.");
       }
-      setPreviewUrl(URL.createObjectURL(await response.blob()));
-      setSavedMockupPath(savedPath);
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Could not create the mockup.",
-      );
     } finally {
       setBusy(false);
+      setBatchProgress(null);
     }
   }
 
@@ -551,13 +660,13 @@ export default function Home() {
           <p className="eyebrow">LOCAL MOCKUP WORKSPACE · 01</p>
           <h1>Make your own<br />garment idea <em>real.</em></h1>
           <p className="intro-copy">
-            Upload your shirt photo, define the print area, add your artwork,
-            and create a product preview on your machine.
+            Choose one design and any number of your saved shirt templates.
+            Create and save a separate mockup for each.
           </p>
         </div>
         <div className="intro-note">
           <span className="note-number">01 — 03</span>
-          <p>Upload shirt photo<br />Set print area<br />Add artwork</p>
+          <p>Choose design<br />Select templates<br />Save mockups</p>
         </div>
       </section>
 
@@ -571,7 +680,7 @@ export default function Home() {
             <span className="local-tag">SAVED LOCALLY</span>
           </div>
 
-          {selectedCustomTemplate && selectedCustomTemplate.can_recolor !== false && (
+          {hasRecolorableSelection && (
             <label className="garment-color-control">
               <span className="garment-color-label">Garment color</span>
               <span className="garment-color-picker">
@@ -579,14 +688,16 @@ export default function Home() {
                   type="color"
                   aria-label="Garment color"
                   value={customGarmentColor}
+                  disabled={busy}
                   onChange={(event) => {
                     setSavedMockupPath(null);
                     setError(null);
+                    setBatchResults([]);
                     setCustomGarmentColor(event.target.value);
                   }}
                 />
-                <strong>{selectedGarmentColor?.toUpperCase()}</strong>
-                <small>Updates the live preview</small>
+                <strong>{customGarmentColor.toUpperCase()}</strong>
+                <small>Applied to selected templates that support recoloring</small>
               </span>
             </label>
           )}
@@ -609,9 +720,11 @@ export default function Home() {
                 type="file"
                 accept="image/*"
                 required
+                disabled={busy}
                 onChange={(event) => {
                   setSavedMockupPath(null);
                   setPreviewBusy(false);
+                  setBatchResults([]);
                   setArtwork(event.target.files?.[0] ?? null);
                 }}
               />
@@ -619,37 +732,67 @@ export default function Home() {
           </label>
 
           <div className="custom-fields">
-              <label className="upload-field">
-                <span className="field-title">Saved custom templates</span>
-                <select
-                  className="template-select"
-                  value={selectedCustomId ?? ""}
-                  onChange={(event) => {
-                    setSavedMockupPath(null);
-                    setPreviewBusy(false);
-                    setSelectedCustomId(event.target.value || null);
-                    setError(null);
-                  }}
-                >
-                  <option value="">Choose a saved template</option>
+            <fieldset className="template-picker">
+              <legend>Saved custom templates</legend>
+              <div className="template-picker-actions">
+                <span>{selectedCustomIds.length} selected</span>
+                <div>
+                  <button
+                    type="button"
+                    onClick={selectAllTemplates}
+                    disabled={busy || savedTemplates.length === 0}
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearTemplateSelection}
+                    disabled={busy || selectedCustomIds.length === 0}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+              {savedTemplates.length > 0 ? (
+                <div className="template-choice-list">
                   {savedTemplates.map((template) => (
-                    <option value={template.id} key={template.id}>
-                      {template.name} · {template.width} × {template.height}
-                    </option>
+                    <label
+                      className={`template-choice ${selectedCustomIds.includes(template.id) ? "is-selected" : ""}`}
+                      key={template.id}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedCustomIds.includes(template.id)}
+                        disabled={busy}
+                        onChange={(event) =>
+                          toggleTemplateSelection(template.id, event.target.checked)
+                        }
+                      />
+                      <span>
+                        <strong>{template.name}</strong>
+                        <small>
+                          {template.width} × {template.height} px
+                          {template.id === selectedCustomId ? " · preview" : ""}
+                        </small>
+                      </span>
+                    </label>
                   ))}
-                </select>
+                </div>
+              ) : (
+                <p className="template-empty-note">
+                  Create a shirt template below, then select it here.
+                </p>
+              )}
+              <small className="saved-template-note">
+                One design will be applied to each selected template and saved as a separate image.
+              </small>
+              {selectedCustomTemplate?.can_recolor === false && (
                 <small className="saved-template-note">
-                  {savedTemplates.length
-                    ? `${savedTemplates.length} reusable template${savedTemplates.length === 1 ? "" : "s"}`
-                    : "Create your first template below"}
+                  {selectedCustomTemplate.color_mask_error ??
+                    "Automatic color detection is unavailable for this photo."}
                 </small>
-                {selectedCustomTemplate?.can_recolor === false && (
-                  <small className="saved-template-note">
-                    {selectedCustomTemplate.color_mask_error ??
-                      "Automatic color detection is unavailable for this photo."}
-                  </small>
-                )}
-              </label>
+              )}
+            </fieldset>
 
               <div className="template-builder">
                 <div className="template-builder-heading">
@@ -917,6 +1060,7 @@ export default function Home() {
                   type="button"
                   onClick={saveTemplate}
                   disabled={
+                    busy ||
                     savingTemplate ||
                     !shirtPhoto ||
                     !shirtDimensions ||
@@ -936,8 +1080,10 @@ export default function Home() {
                 <input
                   type="checkbox"
                   checked={fabricFit}
+                  disabled={busy}
                   onChange={(event) => {
                     setSavedMockupPath(null);
+                    setBatchResults([]);
                     setFabricFit(event.target.checked);
                   }}
                 />
@@ -958,8 +1104,10 @@ export default function Home() {
                     max="1.5"
                     step="0.05"
                     value={fabricStrength}
+                    disabled={busy}
                     onChange={(event) => {
                       setSavedMockupPath(null);
+                      setBatchResults([]);
                       setFabricStrength(Number(event.target.value));
                     }}
                   />
@@ -972,19 +1120,50 @@ export default function Home() {
 
           {error && <p className="error-message" role="alert">{error}</p>}
 
-          <button className="generate-button" type="submit" disabled={busy}>
+          <button
+            className="generate-button"
+            type="submit"
+            disabled={busy || selectedCustomIds.length === 0}
+          >
             {busy ? (
               <>
                 <span className="spinner" />
-                Saving mockup…
+                {batchProgress
+                  ? `Generating ${batchProgress.current} of ${batchProgress.total}: ${batchProgress.templateName}…`
+                  : "Generating mockups…"}
               </>
             ) : (
               <>
-                Save mockup
+                Generate &amp; save {selectedCustomIds.length}{" "}
+                {selectedCustomIds.length === 1 ? "mockup" : "mockups"}
                 <span aria-hidden="true">↗</span>
               </>
             )}
           </button>
+          {batchResults.length > 0 && (
+            <section className="batch-results" aria-live="polite">
+              <div className="batch-results-heading">
+                <strong>
+                  Saved {batchSuccessCount} of {batchResults.length} mockups
+                </strong>
+              </div>
+              <ul>
+                {batchResults.map((result) => (
+                  <li
+                    className={result.error ? "has-error" : "is-saved"}
+                    key={result.templateId}
+                  >
+                    <strong>{result.templateName}</strong>
+                    {result.savedPath ? (
+                      <code>{result.savedPath}</code>
+                    ) : (
+                      <small>{result.error}</small>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <p className="privacy-note">
             Your files stay on this computer. Nothing is uploaded to a cloud
             service.
@@ -1028,7 +1207,11 @@ export default function Home() {
             <div>
               <span className="preview-label">OUTPUT</span>
               <strong>
-                {savedMockupPath
+                {batchProgress
+                  ? `Generating ${batchProgress.current} of ${batchProgress.total}`
+                  : batchResults.length
+                    ? `Saved ${batchSuccessCount} of ${batchResults.length} mockups`
+                    : savedMockupPath
                   ? `Saved: ${savedMockupPath}`
                   : previewBusy
                     ? "Updating preview…"
@@ -1043,7 +1226,7 @@ export default function Home() {
                 href={previewUrl}
                 download={savedMockupPath.slice(savedMockupPath.lastIndexOf("/") + 1)}
               >
-                Download saved PNG <span aria-hidden="true">↓</span>
+                Download first saved PNG <span aria-hidden="true">↓</span>
               </a>
             ) : (
               <span className="preview-waiting">
