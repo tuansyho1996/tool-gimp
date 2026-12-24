@@ -6,15 +6,6 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import StudioTabs from "@/components/StudioTabs";
 
-type Garment = "white-shirt" | "black-shirt" | "hoodie" | "custom";
-type BuiltInGarment = Exclude<Garment, "custom">;
-type Placement = {
-  left: string;
-  top: string;
-  width: string;
-  height: string;
-};
-
 type SavedTemplate = {
   id: string;
   name: string;
@@ -27,26 +18,49 @@ type SavedTemplate = {
 
 type MaskRect = { left: number; top: number; width: number; height: number };
 type Point = { x: number; y: number };
+type MaskDrag = {
+  point: Point;
+  rect: MaskRect;
+  mode: "draw" | "move";
+};
+type PrintPosition = "all" | "left" | "center" | "right";
+type PrintSize = "pocket" | "standard" | "oversized";
 
-const garmentOptions: { value: Garment; title: string; detail: string }[] = [
-  { value: "white-shirt", title: "Natural tee", detail: "White cotton" },
-  { value: "black-shirt", title: "Black tee", detail: "Classic fit" },
-  { value: "hoodie", title: "Everyday hoodie", detail: "Pullover" },
-  { value: "custom", title: "Your own photo", detail: "Automatic color detection" },
+const printPositions: { value: PrintPosition; label: string }[] = [
+  { value: "all", label: "All-over front" },
+  { value: "left", label: "Left chest" },
+  { value: "center", label: "Center chest" },
+  { value: "right", label: "Right chest" },
 ];
 
-const defaultGarmentColors: Record<BuiltInGarment, string> = {
-  "white-shirt": "#f1eee5",
-  "black-shirt": "#282a2b",
-  hoodie: "#b9b3a8",
-};
+const printSizes: {
+  value: PrintSize;
+  label: string;
+  detail: string;
+  width: number;
+  height: number;
+}[] = [
+  { value: "pocket", label: "Pocket graphic", detail: "3.5 in wide", width: 7, height: 9 },
+  { value: "standard", label: "Standard front", detail: "10 in wide", width: 20, height: 26 },
+  { value: "oversized", label: "Oversized front", detail: "12 in wide", width: 24, height: 32 },
+];
+
+function getPresetMaskRect(position: PrintPosition, size: PrintSize): MaskRect {
+  const dimensions = printSizes.find((option) => option.value === size) ?? printSizes[1];
+  const centerX = position === "left" ? 55 : position === "right" ? 45 : 50;
+  const top = position === "all" ? 27 : position === "center" ? 31 : 33;
+  return {
+    left: centerX - dimensions.width / 2,
+    top,
+    width: dimensions.width,
+    height: dimensions.height,
+  };
+}
 
 function makeMockupFormData(
   artwork: File,
-  garment: Garment,
   selectedCustomId: string | null,
   savedTemplates: SavedTemplate[],
-  placement: Placement,
   garmentColor: string | null,
   fabricFit: boolean,
   fabricStrength: number,
@@ -55,40 +69,22 @@ function makeMockupFormData(
   const customTemplate = savedTemplates.find(
     (savedTemplate) => savedTemplate.id === selectedCustomId,
   );
-  if (garment === "custom" && !customTemplate) return null;
+  if (!customTemplate) return null;
 
   const formData = new FormData();
   formData.set("artwork", artwork);
-  formData.set(
-    "template",
-    garment === "custom" ? `custom:${selectedCustomId}` : garment,
-  );
+  formData.set("template", `custom:${customTemplate.id}`);
   if (garmentColor) formData.set("color", garmentColor);
-  if (garment === "custom") {
-    formData.set("fabric_fit", String(fabricFit));
-    formData.set("fabric_strength", String(fabricStrength));
-  }
+  formData.set("fabric_fit", String(fabricFit));
+  formData.set("fabric_strength", String(fabricStrength));
   formData.set("save_to_output", String(saveToOutput));
-
-  const selectedPlacement =
-    garment === "custom" && customTemplate
-      ? Object.fromEntries(
-          Object.entries(customTemplate.placement).map(([key, value]) => [
-            key,
-            String(value),
-          ]),
-        )
-      : placement;
-  for (const [key, value] of Object.entries(selectedPlacement)) {
-    formData.set(key, value);
+  for (const [key, value] of Object.entries(customTemplate.placement)) {
+    formData.set(key, String(value));
   }
   return formData;
 }
 
 export default function Home() {
-  const [garment, setGarment] = useState<Garment>("white-shirt");
-  const [garmentColors, setGarmentColors] =
-    useState<Record<BuiltInGarment, string>>(defaultGarmentColors);
   const [customGarmentColor, setCustomGarmentColor] = useState("#f1eee5");
   const [fabricFit, setFabricFit] = useState(true);
   const [fabricStrength, setFabricStrength] = useState(0.75);
@@ -106,31 +102,37 @@ export default function Home() {
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
   const [selectedCustomId, setSelectedCustomId] = useState<string | null>(null);
   const [savingTemplate, setSavingTemplate] = useState(false);
-  const [placement, setPlacement] = useState<Placement>({
-    left: "43.75",
-    top: "36.67",
-    width: "15",
-    height: "20.83",
-  });
+  const [printPosition, setPrintPosition] = useState<PrintPosition>("center");
+  const [printSize, setPrintSize] = useState<PrintSize>("standard");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [savedMockupPath, setSavedMockupPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [workerReady, setWorkerReady] = useState<boolean | null>(null);
-  const drawStart = useRef<Point | null>(null);
+  const drawStart = useRef<MaskDrag | null>(null);
   const previewRequestId = useRef(0);
   const selectedCustomTemplate = savedTemplates.find(
     (savedTemplate) => savedTemplate.id === selectedCustomId,
   );
   const selectedGarmentColor =
-    garment === "custom"
-      ? selectedCustomTemplate?.can_recolor === false
-        ? null
-        : selectedCustomTemplate
-          ? customGarmentColor
-          : null
-      : garmentColors[garment];
+    selectedCustomTemplate?.can_recolor === false
+      ? null
+      : selectedCustomTemplate
+        ? customGarmentColor
+        : null;
+  const hasPrintArea = maskRect.width > 0 && maskRect.height > 0;
+  const areaWidthPixels = shirtDimensions
+    ? (shirtDimensions.width * maskRect.width) / 100
+    : 0;
+  const areaHeightPixels = shirtDimensions
+    ? (shirtDimensions.height * maskRect.height) / 100
+    : 0;
+  const areaAspectRatio = areaHeightPixels > 0 ? areaWidthPixels / areaHeightPixels : 0;
+  const areaIsSquare =
+    hasPrintArea &&
+    Math.abs(areaWidthPixels - areaHeightPixels) <=
+      Math.max(areaWidthPixels, areaHeightPixels) * 0.01;
 
   useEffect(() => {
     let active = true;
@@ -191,10 +193,8 @@ export default function Home() {
       artwork &&
       makeMockupFormData(
         artwork,
-        garment,
         selectedCustomId,
         savedTemplates,
-        placement,
         selectedGarmentColor,
         fabricFit,
         fabricStrength,
@@ -252,19 +252,25 @@ export default function Home() {
     };
   }, [
     artwork,
-    garment,
     selectedCustomId,
     savedTemplates,
-    placement,
     selectedGarmentColor,
     fabricFit,
     fabricStrength,
   ]);
 
-  function updatePlacement(field: keyof Placement, value: string) {
+  function choosePrintPosition(position: PrintPosition) {
+    setPrintPosition(position);
+    if (shirtDimensions) setMaskRect(getPresetMaskRect(position, printSize));
     setSavedMockupPath(null);
-    setPreviewBusy(false);
-    setPlacement((current) => ({ ...current, [field]: value }));
+    setError(null);
+  }
+
+  function choosePrintSize(size: PrintSize) {
+    setPrintSize(size);
+    if (shirtDimensions) setMaskRect(getPresetMaskRect(printPosition, size));
+    setSavedMockupPath(null);
+    setError(null);
   }
 
   function chooseShirtPhoto(file: File | null) {
@@ -301,32 +307,120 @@ export default function Home() {
     };
   }
 
+  function rectDuringDrag(start: MaskDrag, point: Point): MaskRect {
+    if (start.mode === "draw") return rectFromPoints(start.point, point);
+    return {
+      ...start.rect,
+      left: Math.max(
+        0,
+        Math.min(100 - start.rect.width, start.rect.left + point.x - start.point.x),
+      ),
+      top: Math.max(
+        0,
+        Math.min(100 - start.rect.height, start.rect.top + point.y - start.point.y),
+      ),
+    };
+  }
+
+  function hasMaskArea(): boolean {
+    return maskRect.width > 0 && maskRect.height > 0;
+  }
+
   function startMaskDraw(event: ReactPointerEvent<HTMLDivElement>) {
     if (!shirtDimensions) return;
     event.preventDefault();
     const point = pointerPoint(event);
-    drawStart.current = point;
-    setMaskRect({ left: point.x, top: point.y, width: 0, height: 0 });
+    const isMoving =
+      hasMaskArea() &&
+      point.x >= maskRect.left &&
+      point.x <= maskRect.left + maskRect.width &&
+      point.y >= maskRect.top &&
+      point.y <= maskRect.top + maskRect.height;
+    drawStart.current = {
+      point,
+      rect: maskRect,
+      mode: isMoving ? "move" : "draw",
+    };
+    if (!isMoving) {
+      setMaskRect({ left: point.x, top: point.y, width: 0, height: 0 });
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function moveMaskDraw(event: ReactPointerEvent<HTMLDivElement>) {
-    if (drawStart.current) setMaskRect(rectFromPoints(drawStart.current, pointerPoint(event)));
+    if (drawStart.current) {
+      setMaskRect(rectDuringDrag(drawStart.current, pointerPoint(event)));
+    }
   }
 
   function finishMaskDraw(event: ReactPointerEvent<HTMLDivElement>) {
     if (!drawStart.current) return;
-    const rect = rectFromPoints(drawStart.current, pointerPoint(event));
+    const drag = drawStart.current;
+    const rect = rectDuringDrag(drag, pointerPoint(event));
     drawStart.current = null;
     setMaskRect(rect);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (rect.width < 1 || rect.height < 1) {
+    if (drag.mode === "draw" && (rect.width < 1 || rect.height < 1)) {
       setError("Drag on the shirt photo to draw a larger printable area.");
     } else {
       setError(null);
     }
+  }
+
+  function updateMaskCoordinate(field: "left" | "top", value: string) {
+    const coordinate = Number(value);
+    if (!Number.isFinite(coordinate)) return;
+    const max = field === "left" ? 100 - maskRect.width : 100 - maskRect.height;
+    setMaskRect((current) => ({
+      ...current,
+      [field]: Math.max(0, Math.min(max, coordinate)),
+    }));
+    setSavedMockupPath(null);
+    setError(null);
+  }
+
+  function updateMaskDimension(field: "width" | "height", value: string) {
+    const dimension = Number(value);
+    if (!Number.isFinite(dimension)) return;
+    const max = field === "width" ? 100 - maskRect.left : 100 - maskRect.top;
+    setMaskRect((current) => ({
+      ...current,
+      [field]: Math.max(0, Math.min(max, dimension)),
+    }));
+    setSavedMockupPath(null);
+    setError(null);
+  }
+
+  function makeMaskAreaSquare() {
+    if (!shirtDimensions || !hasPrintArea) return;
+    const sidePixels = Math.min(areaWidthPixels, areaHeightPixels);
+    const width = (sidePixels / shirtDimensions.width) * 100;
+    const height = (sidePixels / shirtDimensions.height) * 100;
+    const centerX = maskRect.left + maskRect.width / 2;
+    const centerY = maskRect.top + maskRect.height / 2;
+    setMaskRect({
+      left: Math.max(0, Math.min(100 - width, centerX - width / 2)),
+      top: Math.max(0, Math.min(100 - height, centerY - height / 2)),
+      width,
+      height,
+    });
+    setSavedMockupPath(null);
+    setError(null);
+  }
+
+  function alignMaskArea(alignment: "left" | "center" | "right") {
+    if (!hasMaskArea()) return;
+    const left =
+      alignment === "left"
+        ? 0
+        : alignment === "right"
+          ? 100 - maskRect.width
+          : (100 - maskRect.width) / 2;
+    setMaskRect((current) => ({ ...current, left }));
+    setSavedMockupPath(null);
+    setError(null);
   }
 
   async function saveTemplate() {
@@ -336,7 +430,7 @@ export default function Home() {
       return;
     }
     if (maskRect.width < 1 || maskRect.height < 1) {
-      setError("Drag on the photo to draw the printable area.");
+      setError("Choose a print preset or draw a printable area on the photo.");
       return;
     }
 
@@ -364,12 +458,6 @@ export default function Home() {
       setSelectedCustomId(body.id);
       setSavedMockupPath(null);
       setPreviewBusy(false);
-      setPlacement({
-        left: String(body.placement.left),
-        top: String(body.placement.top),
-        width: String(body.placement.width),
-        height: String(body.placement.height),
-      });
       setError(null);
     } catch (requestError) {
       setError(
@@ -390,9 +478,8 @@ export default function Home() {
       return;
     }
     if (
-      garment === "custom" &&
-      (!selectedCustomId ||
-        !savedTemplates.some((savedTemplate) => savedTemplate.id === selectedCustomId))
+      !selectedCustomId ||
+      !savedTemplates.some((savedTemplate) => savedTemplate.id === selectedCustomId)
     ) {
       setError("Save a custom shirt template and draw its print area first.");
       return;
@@ -400,10 +487,8 @@ export default function Home() {
 
     const formData = makeMockupFormData(
       artwork,
-      garment,
       selectedCustomId,
       savedTemplates,
-      placement,
       selectedGarmentColor,
       fabricFit,
       fabricStrength,
@@ -464,15 +549,15 @@ export default function Home() {
       <section className="intro">
         <div>
           <p className="eyebrow">LOCAL MOCKUP WORKSPACE · 01</p>
-          <h1>Make your next<br />garment idea <em>real.</em></h1>
+          <h1>Make your own<br />garment idea <em>real.</em></h1>
           <p className="intro-copy">
-            Add your artwork, choose a garment, and let GIMP build a clean
-            product preview on your machine.
+            Upload your shirt photo, define the print area, add your artwork,
+            and create a product preview on your machine.
           </p>
         </div>
         <div className="intro-note">
           <span className="note-number">01 — 03</span>
-          <p>Choose garment<br />Add artwork<br />Generate preview</p>
+          <p>Upload shirt photo<br />Set print area<br />Add artwork</p>
         </div>
       </section>
 
@@ -481,77 +566,27 @@ export default function Home() {
           <div className="panel-heading">
             <div>
               <span className="step-label">STEP 01</span>
-              <h2>Set up your mockup</h2>
+              <h2>Your custom mockup</h2>
             </div>
             <span className="local-tag">SAVED LOCALLY</span>
           </div>
 
-          <fieldset className="garment-fieldset">
-            <legend>Choose a garment</legend>
-            <div className="garment-grid">
-              {garmentOptions.map((option, index) => (
-                <label
-                  className={`garment-option ${garment === option.value ? "selected" : ""}`}
-                  key={option.value}
-                >
-                  <input
-                    type="radio"
-                    name="garment"
-                    value={option.value}
-                    checked={garment === option.value}
-                    onChange={() => {
-                      setSavedMockupPath(null);
-                      setPreviewBusy(false);
-                      setGarment(option.value);
-                    }}
-                  />
-                  <span className={`garment-swatch swatch-${index}`} aria-hidden="true">
-                    <span />
-                  </span>
-                  <span className="garment-copy">
-                    <strong>{option.title}</strong>
-                    <small>{option.detail}</small>
-                  </span>
-                  <span className="radio-mark" />
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          {(garment !== "custom" ||
-            (selectedCustomTemplate && selectedCustomTemplate.can_recolor !== false)) && (
+          {selectedCustomTemplate && selectedCustomTemplate.can_recolor !== false && (
             <label className="garment-color-control">
               <span className="garment-color-label">Garment color</span>
               <span className="garment-color-picker">
                 <input
                   type="color"
                   aria-label="Garment color"
-                  value={
-                    selectedGarmentColor ??
-                    (garment === "custom"
-                      ? customGarmentColor
-                      : defaultGarmentColors["white-shirt"])
-                  }
+                  value={customGarmentColor}
                   onChange={(event) => {
                     setSavedMockupPath(null);
-                    setPreviewBusy(false);
                     setError(null);
-                    if (garment === "custom") {
-                      setCustomGarmentColor(event.target.value);
-                    } else {
-                      setGarmentColors((current) => ({
-                        ...current,
-                        [garment]: event.target.value,
-                      }));
-                    }
+                    setCustomGarmentColor(event.target.value);
                   }}
                 />
                 <strong>{selectedGarmentColor?.toUpperCase()}</strong>
-                <small>
-                  {garment === "custom"
-                    ? "Automatically detected shirt area"
-                    : "Updates the live preview"}
-                </small>
+                <small>Updates the live preview</small>
               </span>
             </label>
           )}
@@ -583,8 +618,7 @@ export default function Home() {
             </span>
           </label>
 
-          {garment === "custom" && (
-            <div className="custom-fields">
+          <div className="custom-fields">
               <label className="upload-field">
                 <span className="field-title">Saved custom templates</span>
                 <select
@@ -620,7 +654,7 @@ export default function Home() {
               <div className="template-builder">
                 <div className="template-builder-heading">
                   <span className="step-label">NEW TEMPLATE</span>
-                  <strong>Draw the printable area</strong>
+                  <strong>Set up your shirt photo</strong>
                 </div>
                 <label className="template-name-field">
                   <span>Template name</span>
@@ -648,6 +682,47 @@ export default function Home() {
                     />
                   </span>
                 </label>
+
+                <div className="custom-print-controls">
+                  <div className="custom-print-controls-heading">
+                    <strong>Print placement &amp; size</strong>
+                    <small>Choose a starting preset, then drag the area to adjust it.</small>
+                  </div>
+                  <fieldset className="position-options">
+                    <legend>Where should it print?</legend>
+                    <div className="position-buttons">
+                      {printPositions.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          className={printPosition === option.value ? "is-selected" : ""}
+                          aria-pressed={printPosition === option.value}
+                          disabled={!shirtDimensions}
+                          onClick={() => choosePrintPosition(option.value)}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <label className="print-size-select">
+                    <span>
+                      <strong>Print size</strong>
+                      <small>Standard size guides · proportional preview</small>
+                    </span>
+                    <select
+                      value={printSize}
+                      disabled={!shirtDimensions}
+                      onChange={(event) => choosePrintSize(event.target.value as PrintSize)}
+                    >
+                      {printSizes.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label} · {option.detail}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
 
                 <div
                   className={`mask-editor ${shirtPhotoUrl ? "has-photo" : ""}`}
@@ -685,7 +760,11 @@ export default function Home() {
                           }}
                         />
                       )}
-                      <span className="mask-editor-instruction">DRAG TO DRAW PRINT AREA</span>
+                      <span className="mask-editor-instruction">
+                        {hasMaskArea()
+                          ? "DRAG INSIDE BOX TO MOVE · OUTSIDE TO REDRAW"
+                          : "DRAG TO DRAW PRINT AREA"}
+                      </span>
                     </>
                   ) : (
                     <div className="mask-editor-empty">
@@ -708,10 +787,130 @@ export default function Home() {
                     )}
                   </div>
                 )}
+                {shirtDimensions && (
+                  <div className="mask-position-controls">
+                    <div className="mask-position-heading">
+                      <strong>Move print area</strong>
+                      <small>Drag inside the box or set its coordinates.</small>
+                    </div>
+                    <div className="mask-shape-summary" aria-live="polite">
+                      <div>
+                        <strong>
+                          {hasPrintArea ? (areaIsSquare ? "Square" : "Not square") : "No area yet"}
+                        </strong>
+                        <small>
+                          {hasPrintArea
+                            ? `${Math.round(areaWidthPixels)} × ${Math.round(areaHeightPixels)} px · ${areaAspectRatio.toFixed(2)}:1`
+                            : "Draw or choose an area to see its dimensions."}
+                        </small>
+                      </div>
+                      <button
+                        className="mask-square-button"
+                        type="button"
+                        disabled={!hasPrintArea || areaIsSquare}
+                        onClick={makeMaskAreaSquare}
+                      >
+                        Make square
+                      </button>
+                    </div>
+                    <fieldset className="mask-alignment">
+                      <legend>Align horizontally on photo</legend>
+                      <div className="mask-alignment-buttons">
+                        <button
+                          type="button"
+                          disabled={!hasMaskArea()}
+                          onClick={() => alignMaskArea("left")}
+                        >
+                          Left
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!hasMaskArea()}
+                          onClick={() => alignMaskArea("center")}
+                        >
+                          Center
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!hasMaskArea()}
+                          onClick={() => alignMaskArea("right")}
+                        >
+                          Right
+                        </button>
+                      </div>
+                    </fieldset>
+                    <div className="mask-coordinate-grid">
+                      <label className="mask-coordinate-field">
+                        <span>Width</span>
+                        <span className="mask-coordinate-input">
+                          <input
+                            type="number"
+                            min="0"
+                            max={Math.max(0, 100 - maskRect.left)}
+                            step="0.1"
+                            aria-label="Print area width"
+                            disabled={!hasPrintArea}
+                            value={maskRect.width.toFixed(1)}
+                            onChange={(event) => updateMaskDimension("width", event.target.value)}
+                          />
+                          <span>%</span>
+                        </span>
+                      </label>
+                      <label className="mask-coordinate-field">
+                        <span>Height</span>
+                        <span className="mask-coordinate-input">
+                          <input
+                            type="number"
+                            min="0"
+                            max={Math.max(0, 100 - maskRect.top)}
+                            step="0.1"
+                            aria-label="Print area height"
+                            disabled={!hasPrintArea}
+                            value={maskRect.height.toFixed(1)}
+                            onChange={(event) => updateMaskDimension("height", event.target.value)}
+                          />
+                          <span>%</span>
+                        </span>
+                      </label>
+                      <label className="mask-coordinate-field">
+                        <span>X · Left</span>
+                        <span className="mask-coordinate-input">
+                          <input
+                            type="number"
+                            min="0"
+                            max={Math.max(0, 100 - maskRect.width)}
+                            step="0.1"
+                            aria-label="Print area X coordinate"
+                            disabled={!hasMaskArea()}
+                            value={maskRect.left.toFixed(1)}
+                            onChange={(event) => updateMaskCoordinate("left", event.target.value)}
+                          />
+                          <span>%</span>
+                        </span>
+                      </label>
+                      <label className="mask-coordinate-field">
+                        <span>Y · Top</span>
+                        <span className="mask-coordinate-input">
+                          <input
+                            type="number"
+                            min="0"
+                            max={Math.max(0, 100 - maskRect.height)}
+                            step="0.1"
+                            aria-label="Print area Y coordinate"
+                            disabled={!hasMaskArea()}
+                            value={maskRect.top.toFixed(1)}
+                            onChange={(event) => updateMaskCoordinate("top", event.target.value)}
+                          />
+                          <span>%</span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
                 <p className="mask-help">
-                  Drag a rectangle around the print zone. The app automatically
-                  detects the shirt for recoloring when the photo has a clear,
-                  contrasting background.
+                  Drag outside the box to draw a new print zone; drag inside it to move.
+                  Adjust X/Y or align left, center, and right. Shirt recoloring works best
+                  with a clear, contrasting background.
                 </p>
                 <button
                   className="save-template-button"
@@ -730,9 +929,8 @@ export default function Home() {
                 </button>
               </div>
             </div>
-          )}
 
-          {garment === "custom" && selectedCustomTemplate && (
+          {selectedCustomTemplate && (
             <div className="fabric-fit-settings">
               <label className="fabric-fit-toggle">
                 <input
@@ -771,41 +969,6 @@ export default function Home() {
           )}
 
           <div className="form-divider" />
-
-          {garment !== "custom" && (
-            <details className="placement-settings">
-              <summary>
-                <span className="step-label">STEP 03</span>
-                Print placement
-                <span className="summary-hint">Percent of image</span>
-              </summary>
-              <div className="placement-grid">
-                {(
-                  [
-                    ["left", "Left"],
-                    ["top", "Top"],
-                    ["width", "Width"],
-                    ["height", "Height"],
-                  ] as const
-                ).map(([key, title]) => (
-                  <label key={key}>
-                    <span>{title}</span>
-                    <span className="percent-input">
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="any"
-                        value={placement[key]}
-                        onChange={(event) => updatePlacement(key, event.target.value)}
-                      />
-                      <span>%</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </details>
-          )}
 
           {error && <p className="error-message" role="alert">{error}</p>}
 
@@ -857,7 +1020,7 @@ export default function Home() {
                   {artwork && <span className="design-chip">DESIGN READY</span>}
                 </div>
                 <strong>Your preview will appear here</strong>
-                <p>Choose a garment and add artwork to get started.</p>
+                <p>Upload a shirt photo and add artwork to get started.</p>
               </div>
             )}
           </div>

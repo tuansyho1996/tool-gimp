@@ -246,107 +246,6 @@ label {
   font-size: 7px;
 }
 
-.garment-fieldset {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.garment-fieldset legend {
-  margin-bottom: 11px;
-  color: #59645b;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.garment-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.garment-option {
-  position: relative;
-  display: flex;
-  min-height: 67px;
-  align-items: center;
-  gap: 9px;
-  padding: 9px;
-  border: 1px solid #ece9e1;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: border-color 140ms ease, background 140ms ease;
-}
-
-.garment-option.selected {
-  border-color: #638171;
-  background: #f5f8f4;
-}
-
-.garment-option input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-}
-
-.garment-option:focus-within {
-  outline: 2px solid #789685;
-  outline-offset: 2px;
-}
-
-.garment-swatch {
-  display: grid;
-  width: 39px;
-  height: 45px;
-  flex: 0 0 auto;
-  place-items: center;
-  overflow: hidden;
-  border-radius: 4px;
-  background: #f0eee7;
-}
-
-.garment-swatch span {
-  width: 27px;
-  height: 31px;
-  background: #fbfaf6;
-  clip-path: polygon(28% 0, 42% 8%, 58% 8%, 72% 0, 100% 18%, 88% 43%, 77% 38%, 80% 100%, 20% 100%, 23% 38%, 12% 43%, 0 18%);
-}
-
-.swatch-1 {
-  background: #343735;
-}
-
-.swatch-1 span {
-  background: #272a28;
-}
-
-.swatch-2 {
-  background: #e8e4dc;
-}
-
-.swatch-2 span {
-  background: #c1bdb4;
-}
-
-.swatch-3 {
-  background: #f0eadf;
-}
-
-.swatch-3 span {
-  background: #dec9b3;
-}
-
-.garment-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.garment-copy strong,
 .upload-box strong {
   overflow: hidden;
   color: #35433a;
@@ -356,22 +255,9 @@ label {
   white-space: nowrap;
 }
 
-.garment-copy small,
 .upload-box small {
   color: #8a8d84;
   font-size: 9px;
-}
-
-.radio-mark {
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
-  border: 1px solid #c9c9bf;
-  border-radius: 50%;
-}
-
-.selected .radio-mark {
-  border: 4px solid var(--green);
 }
 
 .garment-color-control {
@@ -714,6 +600,156 @@ label {
   font-size: 8px;
 }
 
+.mask-position-controls {
+  display: grid;
+  gap: 10px;
+  padding: 11px;
+  border: 1px solid #e8e4da;
+  border-radius: 5px;
+  background: #fbfaf6;
+}
+
+.mask-position-heading {
+  display: grid;
+  gap: 4px;
+  color: #526057;
+  font-size: 10px;
+}
+
+.mask-position-heading small {
+  color: #92958b;
+  font-size: 8px;
+  font-weight: 400;
+}
+
+.mask-shape-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid #e8e4da;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.mask-shape-summary > div {
+  display: grid;
+  gap: 4px;
+}
+
+.mask-shape-summary strong {
+  color: #526057;
+  font-size: 9px;
+}
+
+.mask-shape-summary small {
+  color: #92958b;
+  font-size: 8px;
+}
+
+.mask-square-button {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid #ccd5ca;
+  border-radius: 4px;
+  background: #f2f6f0;
+  color: var(--green);
+  cursor: pointer;
+  font-size: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mask-square-button:hover:not(:disabled) {
+  background: #e8efe7;
+}
+
+.mask-square-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.mask-alignment {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.mask-alignment legend {
+  margin-bottom: 6px;
+  color: #858a80;
+  font-size: 8px;
+}
+
+.mask-alignment-buttons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mask-alignment-buttons button {
+  min-height: 31px;
+  border: 1px solid #e1e3dc;
+  border-radius: 4px;
+  background: #fff;
+  color: #69756a;
+  cursor: pointer;
+  font-size: 9px;
+}
+
+.mask-alignment-buttons button:hover:not(:disabled) {
+  border-color: #9baa9d;
+  background: #f5f8f4;
+}
+
+.mask-alignment-buttons button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.mask-coordinate-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.mask-coordinate-field {
+  display: grid;
+  gap: 5px;
+  color: #858a80;
+  font-size: 8px;
+}
+
+.mask-coordinate-input {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid #e1e3dc;
+  border-radius: 4px;
+  background: #fff;
+  color: #8e938a;
+}
+
+.mask-coordinate-input input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #34443a;
+  font-size: 10px;
+}
+
+.mask-coordinate-input input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .mask-help {
   margin: 0;
   color: #858a80;
@@ -749,82 +785,114 @@ label {
   font-size: 16px;
 }
 
-.placement-settings summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #526057;
-  font-size: 11px;
-  font-weight: 700;
-  list-style: none;
-  cursor: pointer;
-}
-
-.placement-settings summary::-webkit-details-marker {
-  display: none;
-}
-
-.placement-settings summary::after {
-  width: 7px;
-  height: 7px;
-  margin-left: auto;
-  border-right: 1px solid #6f7a70;
-  border-bottom: 1px solid #6f7a70;
-  content: "";
-  transform: rotate(45deg) translateY(-2px);
-}
-
-.placement-settings[open] summary::after {
-  transform: rotate(225deg) translate(-2px, -1px);
-}
-
-.summary-hint {
-  margin-left: auto;
-  color: #999c93;
-  font-size: 9px;
-  font-weight: 400;
-}
-
-.placement-settings[open] .summary-hint {
-  margin-left: 0;
-}
-
-.placement-grid {
+.custom-print-controls {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 9px;
-  margin-top: 15px;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #e8e4da;
+  border-radius: 5px;
+  background: #fff;
 }
 
-.placement-grid label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.custom-print-controls-heading {
+  display: grid;
+  gap: 4px;
+  color: #526057;
+  font-size: 10px;
+}
+
+.custom-print-controls-heading small {
+  color: #92958b;
+  font-size: 8px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.position-options {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.position-options legend {
+  margin-bottom: 8px;
   color: #858a80;
   font-size: 9px;
 }
 
-.percent-input {
-  display: flex;
-  height: 32px;
-  align-items: center;
-  padding: 0 7px;
+.position-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.position-buttons button {
+  min-height: 34px;
   border: 1px solid #e1e3dc;
   border-radius: 4px;
   background: #fff;
-}
-
-.percent-input input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  color: #34443a;
+  color: #69756a;
+  cursor: pointer;
   font-size: 10px;
 }
 
-.percent-input span {
-  color: #8e938a;
+.position-buttons button:hover:not(:disabled) {
+  border-color: #9baa9d;
+}
+
+.position-buttons button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.position-buttons button.is-selected {
+  border-color: #557462;
+  background: #edf3ec;
+  color: var(--green);
+  font-weight: 700;
+}
+
+.print-size-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.print-size-select > span {
+  display: grid;
+  gap: 4px;
+  color: #526057;
+  font-size: 10px;
+}
+
+.print-size-select small {
+  color: #92958b;
+  font-size: 8px;
+  font-weight: 400;
+}
+
+.print-size-select select {
+  width: min(58%, 220px);
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid #e1e3dc;
+  border-radius: 4px;
+  background: #fff;
+  color: #34443a;
+  font-size: 9px;
+}
+
+.print-size-select select:focus {
+  outline: 2px solid #789685;
+  outline-offset: 1px;
+}
+
+.print-size-select select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .error-message {
@@ -1290,32 +1358,6 @@ label {
 
   .local-tag {
     font-size: 6px;
-  }
-
-  .garment-grid {
-    gap: 6px;
-  }
-
-  .garment-option {
-    gap: 7px;
-    padding: 7px;
-  }
-
-  .garment-swatch {
-    width: 32px;
-    height: 40px;
-  }
-
-  .garment-copy strong {
-    font-size: 9px;
-  }
-
-  .garment-copy small {
-    font-size: 8px;
-  }
-
-  .placement-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .preview-panel {
