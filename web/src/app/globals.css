@@ -261,15 +261,20 @@ label {
 }
 
 .garment-color-control {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  gap: 10px;
   margin-top: 12px;
-  padding: 9px 10px;
+  padding: 11px;
   border: 1px solid #ece9e1;
   border-radius: 5px;
   background: #fbfaf6;
+}
+
+.garment-color-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .garment-color-label {
@@ -278,15 +283,67 @@ label {
   font-weight: 700;
 }
 
-.garment-color-picker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.garment-color-heading > span {
+  color: #92958b;
+  font-size: 8px;
 }
 
-.garment-color-picker input {
-  width: 35px;
-  height: 28px;
+.garment-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.garment-color-swatch {
+  position: relative;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid rgb(35 42 35 / 22%);
+  border-radius: 50%;
+  background: var(--swatch-color);
+  cursor: pointer;
+}
+
+.garment-color-swatch.is-selected {
+  outline: 2px solid #596c5c;
+  outline-offset: 2px;
+}
+
+.garment-color-swatch:focus-visible,
+.garment-color-add button:focus-visible {
+  outline: 2px solid #596c5c;
+  outline-offset: 2px;
+}
+
+.garment-color-swatch:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.garment-color-hint {
+  color: #92958b;
+  font-size: 8px;
+}
+
+.garment-color-add {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.garment-color-add label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #69756a;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.garment-color-add input {
+  width: 32px;
+  height: 26px;
   padding: 2px;
   border: 1px solid #dcded6;
   border-radius: 4px;
@@ -294,15 +351,20 @@ label {
   cursor: pointer;
 }
 
-.garment-color-picker strong {
-  color: #69756a;
+.garment-color-add button {
+  padding: 6px 9px;
+  border: 1px solid #dcded6;
+  border-radius: 4px;
+  background: #fff;
+  color: #526057;
   font-size: 9px;
   font-weight: 600;
+  cursor: pointer;
 }
 
-.garment-color-picker small {
-  color: #92958b;
-  font-size: 8px;
+.garment-color-add button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .form-divider {

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import StudioTabs from "@/components/StudioTabs";
 
 type SavedTemplate = {
@@ -28,10 +28,34 @@ type PrintSize = "pocket" | "standard" | "oversized";
 type BatchResult = {
   templateId: string;
   templateName: string;
+  garmentColor: string | null;
   savedPath?: string;
   error?: string;
 };
-type BatchProgress = { current: number; total: number; templateName: string };
+type BatchProgress = {
+  current: number;
+  total: number;
+  templateName: string;
+  garmentColor: string | null;
+};
+type GarmentColorOption = { name: string; value: string };
+
+const garmentColorOptions: GarmentColorOption[] = [
+  { name: "Cream", value: "#f1eee5" },
+  { name: "White", value: "#f8f8f5" },
+  { name: "Black", value: "#252525" },
+  { name: "Heather gray", value: "#929493" },
+  { name: "Navy", value: "#23324a" },
+  { name: "Royal blue", value: "#3569ad" },
+  { name: "Red", value: "#c83d42" },
+  { name: "Forest green", value: "#3c634d" },
+  { name: "Yellow", value: "#e5c94b" },
+  { name: "Beige", value: "#c9b99b" },
+];
+
+function garmentColorName(color: string): string {
+  return garmentColorOptions.find((option) => option.value === color)?.name ?? color.toUpperCase();
+}
 
 const printPositions: { value: PrintPosition; label: string }[] = [
   { value: "all", label: "All-over front" },
@@ -93,6 +117,9 @@ function makeMockupFormData(
 
 export default function Home() {
   const [customGarmentColor, setCustomGarmentColor] = useState("#f1eee5");
+  const [selectedGarmentColors, setSelectedGarmentColors] = useState(["#f1eee5"]);
+  const [newGarmentColor, setNewGarmentColor] = useState("#7d8f78");
+  const [customGarmentColors, setCustomGarmentColors] = useState<string[]>([]);
   const [fabricFit, setFabricFit] = useState(true);
   const [fabricStrength, setFabricStrength] = useState(0.75);
   const [artwork, setArtwork] = useState<File | null>(null);
@@ -148,6 +175,44 @@ export default function Home() {
     (template) =>
       selectedCustomIds.includes(template.id) && template.can_recolor !== false,
   );
+  const selectedGenerationCount = selectedCustomIds.reduce((count, templateId) => {
+    const template = savedTemplates.find((savedTemplate) => savedTemplate.id === templateId);
+    return count + (template ? (template.can_recolor === false ? 1 : selectedGarmentColors.length) : 0);
+  }, 0);
+  const normalizedCustomGarmentColor = customGarmentColor.toLowerCase();
+  const canAddGarmentColor = ![
+    ...garmentColorOptions.map((option) => option.value),
+    ...customGarmentColors,
+  ].some((color) => color.toLowerCase() === newGarmentColor.toLowerCase());
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      try {
+        const storedColors = window.localStorage.getItem("stitch-studio-garment-colors");
+        if (storedColors) {
+          const parsedColors: unknown = JSON.parse(storedColors);
+          if (
+            !Array.isArray(parsedColors) ||
+            parsedColors.some(
+              (color) => typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color),
+            )
+          ) {
+            throw new Error("Saved garment colors have an invalid format.");
+          }
+          setCustomGarmentColors([
+            ...new Set(parsedColors.map((color: string) => color.toLowerCase())),
+          ]);
+        }
+      } catch (storageError) {
+        setError(
+          storageError instanceof Error
+            ? `Could not load saved garment colors: ${storageError.message}`
+            : "Could not load saved garment colors.",
+        );
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -294,9 +359,55 @@ export default function Home() {
       setSelectedCustomId(nextActiveTemplate);
       if (!nextActiveTemplate) setPreviewUrl(null);
     }
+
     setSavedMockupPath(null);
     setBatchResults([]);
     setError(null);
+  }
+
+  function chooseGarmentColor(color: string) {
+    setCustomGarmentColor(color);
+    setSavedMockupPath(null);
+    setError(null);
+    setBatchResults([]);
+  }
+
+  function toggleGarmentColor(color: string) {
+    const normalizedColor = color.toLowerCase();
+    const isSelected = selectedGarmentColors.includes(normalizedColor);
+    if (isSelected && selectedGarmentColors.length === 1) return;
+
+    const nextColors = isSelected
+      ? selectedGarmentColors.filter((selectedColor) => selectedColor !== normalizedColor)
+      : [...selectedGarmentColors, normalizedColor];
+    setSelectedGarmentColors(nextColors);
+    chooseGarmentColor(
+      isSelected && normalizedCustomGarmentColor === normalizedColor
+        ? nextColors[0]
+        : normalizedColor,
+    );
+  }
+
+  function addGarmentColor() {
+    if (!canAddGarmentColor) return;
+    const color = newGarmentColor.toLowerCase();
+    const nextColors = [...customGarmentColors, color];
+    try {
+      window.localStorage.setItem(
+        "stitch-studio-garment-colors",
+        JSON.stringify(nextColors),
+      );
+    } catch (storageError) {
+      setError(
+        storageError instanceof Error
+          ? `Could not save custom garment color: ${storageError.message}`
+          : "Could not save custom garment color.",
+      );
+      return;
+    }
+    setCustomGarmentColors(nextColors);
+    setSelectedGarmentColors((selectedColors) => [...selectedColors, color]);
+    chooseGarmentColor(color);
   }
 
   function selectAllTemplates() {
@@ -548,29 +659,47 @@ export default function Home() {
       return;
     }
 
+    const renderJobs: { template: SavedTemplate; garmentColor: string | null }[] = [];
+    for (const template of templatesToRender) {
+      if (template.can_recolor === false) {
+        renderJobs.push({ template, garmentColor: null });
+      } else {
+        for (const garmentColor of selectedGarmentColors) {
+          renderJobs.push({ template, garmentColor });
+        }
+      }
+    }
+    if (renderJobs.length === 0) {
+      setError("Select at least one garment color to generate.");
+      return;
+    }
+
     setBusy(true);
     setBatchResults([]);
     setBatchProgress({
       current: 1,
-      total: templatesToRender.length,
-      templateName: templatesToRender[0].name,
+      total: renderJobs.length,
+      templateName: renderJobs[0].template.name,
+      garmentColor: renderJobs[0].garmentColor,
     });
     setPreviewUrl(null);
     setSavedMockupPath(null);
     const results: BatchResult[] = [];
     let hasPreview = false;
     try {
-      for (const [index, template] of templatesToRender.entries()) {
+      for (const [index, job] of renderJobs.entries()) {
+        const { template, garmentColor } = job;
         setBatchProgress({
           current: index + 1,
-          total: templatesToRender.length,
+          total: renderJobs.length,
           templateName: template.name,
+          garmentColor,
         });
         const formData = makeMockupFormData(
           artwork,
           template.id,
           savedTemplates,
-          template.can_recolor === false ? null : customGarmentColor,
+          garmentColor,
           fabricFit,
           fabricStrength,
           true,
@@ -579,6 +708,7 @@ export default function Home() {
           results.push({
             templateId: template.id,
             templateName: template.name,
+            garmentColor,
             error: "This saved template is no longer available.",
           });
           setBatchResults([...results]);
@@ -607,6 +737,7 @@ export default function Home() {
           results.push({
             templateId: template.id,
             templateName: template.name,
+            garmentColor,
             savedPath,
           });
           if (!hasPreview) {
@@ -618,10 +749,11 @@ export default function Home() {
           results.push({
             templateId: template.id,
             templateName: template.name,
+            garmentColor,
             error:
               requestError instanceof Error
                 ? requestError.message
-                : `Could not create ${template.name}.`,
+                : `Could not create ${template.name}${garmentColor ? ` in ${garmentColor}` : ""}.`,
           });
         }
         setBatchResults([...results]);
@@ -681,25 +813,63 @@ export default function Home() {
           </div>
 
           {hasRecolorableSelection && (
-            <label className="garment-color-control">
-              <span className="garment-color-label">Garment color</span>
-              <span className="garment-color-picker">
-                <input
-                  type="color"
-                  aria-label="Garment color"
-                  value={customGarmentColor}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setSavedMockupPath(null);
-                    setError(null);
-                    setBatchResults([]);
-                    setCustomGarmentColor(event.target.value);
-                  }}
-                />
-                <strong>{customGarmentColor.toUpperCase()}</strong>
-                <small>Applied to selected templates that support recoloring</small>
-              </span>
-            </label>
+            <section className="garment-color-control" aria-label="Garment colors">
+              <div className="garment-color-heading">
+                <strong className="garment-color-label">Garment color</strong>
+                <span>
+                  {selectedGarmentColors.length} selected · preview {customGarmentColor.toUpperCase()}
+                </span>
+              </div>
+              <div className="garment-color-swatches" role="group" aria-label="Choose garment colors">
+                {garmentColorOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={`garment-color-swatch ${selectedGarmentColors.includes(option.value) ? "is-selected" : ""}`}
+                    style={{ "--swatch-color": option.value } as CSSProperties}
+                    aria-label={`${selectedGarmentColors.includes(option.value) ? "Remove" : "Add"} ${option.name} garment color`}
+                    aria-pressed={selectedGarmentColors.includes(option.value)}
+                    disabled={busy || (selectedGarmentColors.includes(option.value) && selectedGarmentColors.length === 1)}
+                    onClick={() => toggleGarmentColor(option.value)}
+                  />
+                ))}
+                {customGarmentColors.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className={`garment-color-swatch ${selectedGarmentColors.includes(color) ? "is-selected" : ""}`}
+                    style={{ "--swatch-color": color } as CSSProperties}
+                    aria-label={`${selectedGarmentColors.includes(color) ? "Remove" : "Add"} custom color ${color}`}
+                    aria-pressed={selectedGarmentColors.includes(color)}
+                    disabled={busy || (selectedGarmentColors.includes(color) && selectedGarmentColors.length === 1)}
+                    onClick={() => toggleGarmentColor(color)}
+                  />
+                ))}
+              </div>
+              <small className="garment-color-hint">
+                Select multiple colors to generate each version. Templates without recoloring support
+                are generated once in their original color.
+              </small>
+              <div className="garment-color-add">
+                <label>
+                  <span>Add a color</span>
+                  <input
+                    type="color"
+                    aria-label="Choose a new garment color"
+                    value={newGarmentColor}
+                    disabled={busy}
+                    onChange={(event) => setNewGarmentColor(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || !canAddGarmentColor}
+                  onClick={addGarmentColor}
+                >
+                  Add color
+                </button>
+              </div>
+            </section>
           )}
 
           <div className="form-divider" />
@@ -1123,19 +1293,19 @@ export default function Home() {
           <button
             className="generate-button"
             type="submit"
-            disabled={busy || selectedCustomIds.length === 0}
+            disabled={busy || selectedGenerationCount === 0}
           >
             {busy ? (
               <>
                 <span className="spinner" />
                 {batchProgress
-                  ? `Generating ${batchProgress.current} of ${batchProgress.total}: ${batchProgress.templateName}…`
+                  ? `Generating ${batchProgress.current} of ${batchProgress.total}: ${batchProgress.templateName} · ${batchProgress.garmentColor ? garmentColorName(batchProgress.garmentColor) : "original color"}…`
                   : "Generating mockups…"}
               </>
             ) : (
               <>
-                Generate &amp; save {selectedCustomIds.length}{" "}
-                {selectedCustomIds.length === 1 ? "mockup" : "mockups"}
+                Generate &amp; save {selectedGenerationCount}{" "}
+                {selectedGenerationCount === 1 ? "mockup" : "mockups"}
                 <span aria-hidden="true">↗</span>
               </>
             )}
@@ -1151,9 +1321,14 @@ export default function Home() {
                 {batchResults.map((result) => (
                   <li
                     className={result.error ? "has-error" : "is-saved"}
-                    key={result.templateId}
+                    key={`${result.templateId}-${result.garmentColor ?? "original"}`}
                   >
-                    <strong>{result.templateName}</strong>
+                    <strong>
+                      {result.templateName} ·{" "}
+                      {result.garmentColor
+                        ? garmentColorName(result.garmentColor)
+                        : "original color"}
+                    </strong>
                     {result.savedPath ? (
                       <code>{result.savedPath}</code>
                     ) : (
